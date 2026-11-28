@@ -2,13 +2,13 @@ import json
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.models.monitor import Monitor
-from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorUpdate
+from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorUpdate, MonitorStatsResponse
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
@@ -355,3 +355,42 @@ async def test_monitor(
         "status": "queued",
         "message": f"Test check for monitor '{monitor.name}' enqueued successfully",
     }
+
+
+async def get_monitor_stats(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    current: AuthenticatedUser,
+) -> MonitorStatsResponse:
+    await _get_org_membership(
+        session,
+        organization_id=organization_id,
+        user_id=current.user.id,
+    )
+
+    rows = await session.execute(
+        select(Monitor.current_status, func.count(Monitor.id))
+        .where(Monitor.organization_id == organization_id)
+        .group_by(Monitor.current_status)
+    )
+
+    status_counts = {"up": 0, "down": 0, "pending": 0, "paused": 0, "maintenance": 0}
+    total = 0
+    for status_key, count in rows:
+        key = status_key.lower()
+        if key in status_counts:
+            status_counts[key] = count
+        total += count
+
+    last_refreshed = await session.scalar(
+        select(func.max(Monitor.last_checked_at)).where(
+            Monitor.organization_id == organization_id
+        )
+    )
+
+    return MonitorStatsResponse(
+        total_monitors=total,
+        status_counts=status_counts,
+        last_refreshed=last_refreshed,
+    )

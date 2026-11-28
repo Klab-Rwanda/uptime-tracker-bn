@@ -10,11 +10,14 @@ from app.monitors.schemas import (
     MonitorCreate,
     MonitorEnvelope,
     MonitorListEnvelope,
+    MonitorStatsEnvelope,
     MonitorStatusEnvelope,
     MonitorStatusResponse,
     MonitorTestEnvelope,
     MonitorTestResponse,
     MonitorUpdate,
+    StatusValuesEnvelope,
+    StatusValuesResponse,
 )
 from app.util.database import get_db_session
 
@@ -22,6 +25,36 @@ router = APIRouter(prefix="/v1/monitors", tags=["monitors"])
 
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthenticatedUser, Depends(get_current_auth)]
+
+
+@router.get("/stats", response_model=MonitorStatsEnvelope)
+async def get_monitor_stats(
+    organization_id: Annotated[UUID, Query(description="Organization ID")],
+    current: CurrentAuth,
+    session: DatabaseSession,
+) -> MonitorStatsEnvelope:
+    stats = await service.get_monitor_stats(
+        session,
+        organization_id=organization_id,
+        current=current,
+    )
+    return MonitorStatsEnvelope(data=stats)
+
+
+@router.get("/status-values", response_model=StatusValuesEnvelope)
+async def get_status_values() -> StatusValuesEnvelope:
+    return StatusValuesEnvelope(
+        data=StatusValuesResponse(
+            values=["up", "down", "pending", "paused", "maintenance"],
+            labels={
+                "up": "Online",
+                "down": "Down",
+                "pending": "Pending",
+                "paused": "Paused",
+                "maintenance": "Maintenance",
+            },
+        )
+    )
 
 
 @router.post(
