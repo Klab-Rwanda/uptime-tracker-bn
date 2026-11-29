@@ -5,13 +5,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser
 from app.dashboard.schemas import (
+    ConsolidatedDashboardResponse,
+    ConsolidatedIncident,
+    ConsolidatedMonitor,
     DashboardSummaryResponse,
     ProjectSummary,
     StatusCounts,
 )
+from app.models.incident import Incident
 from app.models.monitor import Monitor
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
+from app.services.incident_logic import IncidentStatus
 
 
 def _init_counts() -> dict[str, int]:
@@ -77,4 +82,60 @@ async def get_dashboard_summary(
         status_counts=StatusCounts(**overall_counts),
         total_projects=len(projects),
         projects=project_summaries,
+    )
+
+
+async def get_consolidated_dashboard(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    current: AuthenticatedUser,
+    incident_limit: int = 5,
+) -> ConsolidatedDashboardResponse:
+    summary = await get_dashboard_summary(session, organization_id=organization_id, current=current)
+
+    monitors_result = await session.execute(
+        select(Monitor).where(Monitor.organization_id == organization_id)
+    )
+    monitors = list(monitors_result.scalars().all())
+
+    incidents_result = await session.execute(
+        select(Incident)
+        .where(
+            Incident.organization_id == organization_id,
+            Incident.status != IncidentStatus.RESOLVED.value,
+        )
+        .order_by(Incident.started_at.desc())
+        .limit(incident_limit)
+    )
+    incidents = list(incidents_result.scalars().all())
+
+    return ConsolidatedDashboardResponse(
+        organization_id=summary.organization_id,
+        total_monitors=summary.total_monitors,
+        status_counts=summary.status_counts,
+        total_projects=summary.total_projects,
+        projects=summary.projects,
+        monitors=[
+            ConsolidatedMonitor(
+                id=m.id,
+                name=m.name,
+                type=m.monitor_type,
+                target=m.target,
+                status=m.current_status,
+                is_active=m.is_active,
+                last_checked_at=m.last_checked_at,
+            )
+            for m in monitors
+        ],
+        recent_incidents=[
+            ConsolidatedIncident(
+                id=i.id,
+                monitor_id=i.monitor_id,
+                status=i.status,
+                title=i.title,
+                started_at=i.started_at,
+            )
+            for i in incidents
+        ],
     )

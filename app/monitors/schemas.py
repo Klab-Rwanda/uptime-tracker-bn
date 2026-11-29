@@ -153,3 +153,22 @@ class MonitorTestResponse(BaseModel):
 
 class MonitorTestEnvelope(BaseModel):
     data: MonitorTestResponse
+
+
+class MonitorStatsResponse(BaseModel):
+    total_monitors: int
+    status_counts: dict[str, int]
+    last_refreshed: datetime | None = None
+
+
+class MonitorStatsEnvelope(BaseModel):
+    data: MonitorStatsResponse
+
+
+class StatusValuesResponse(BaseModel):
+    values: list[str]
+    labels: dict[str, str]
+
+
+class StatusValuesEnvelope(BaseModel):
+    data: StatusValuesResponse
