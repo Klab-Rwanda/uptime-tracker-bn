@@ -35,6 +35,7 @@ def result(state: str) -> CheckResult:
 def monitor(**overrides):
     values = {
         "id": "m",
+        "monitor_type": "http",  # run_with_retry picks the check by type
         "target": "https://status.acme.com/",
         "method": "GET",
         "expected_status_codes": "[200]",

@@ -8,7 +8,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.models.monitor import Monitor
-from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorUpdate, MonitorStatsResponse
+from app.monitors.schemas import (
+    MonitorCreate,
+    MonitorResponse,
+    MonitorStatsResponse,
+    MonitorUpdate,
+)
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
