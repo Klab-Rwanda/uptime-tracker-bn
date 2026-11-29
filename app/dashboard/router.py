@@ -6,7 +6,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser, scoped
 from app.dashboard import service
-from app.dashboard.schemas import ConsolidatedDashboardEnvelope, DashboardSummaryEnvelope
+from app.dashboard.schemas import (
+    ConsolidatedDashboardEnvelope,
+    DashboardSummaryEnvelope,
+)
 from app.util.database import get_db_session
 
 router = APIRouter(prefix="/v1/dashboard", tags=["dashboard"])
@@ -32,7 +35,7 @@ async def get_dashboard_summary(
 @router.get("", response_model=ConsolidatedDashboardEnvelope)
 async def get_consolidated_dashboard(
     organization_id: Annotated[UUID, Query(description="Organization ID")],
-    current: CurrentAuth,
+    current: MonitorsRead,
     session: DatabaseSession,
     incident_limit: Annotated[int, Query(ge=1, le=50, description="Max recent incidents to return")] = 5,
 ) -> ConsolidatedDashboardEnvelope:

@@ -31,7 +31,7 @@ MonitorsWrite = Annotated[AuthenticatedUser, Depends(scoped("monitors:write"))]
 @router.get("/stats", response_model=MonitorStatsEnvelope)
 async def get_monitor_stats(
     organization_id: Annotated[UUID, Query(description="Organization ID")],
-    current: CurrentAuth,
+    current: MonitorsRead,
     session: DatabaseSession,
 ) -> MonitorStatsEnvelope:
     stats = await service.get_monitor_stats(

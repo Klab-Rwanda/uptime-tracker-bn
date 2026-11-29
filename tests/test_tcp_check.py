@@ -1,5 +1,4 @@
 import asyncio
-import pytest
 
 from app.checks.tcp_check import TCPCheck
 
