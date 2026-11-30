@@ -21,8 +21,7 @@ logger = logging.getLogger(__name__)
 
 CheckRunner = Callable[[Monitor], Awaitable[CheckResult]]
 
-# Monitors checked at the same time. Retries wait between attempts, so checking
-# one by one would let a single failing site delay every other monitor.
+
 DEFAULT_CONCURRENCY = 10
 BATCH_SIZE = 200
 
@@ -36,7 +35,7 @@ async def run_monitor(
 ) -> Heartbeat:
     """Check one monitor, store the heartbeat, open/resolve its incident, and
     queue the alerts for it (when `alerts` is given)."""
-    monitor_id = monitor.id  # read before commits expire the object
+    monitor_id = monitor.id  
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
     try:
@@ -44,7 +43,6 @@ async def run_monitor(
         if alerts is not None:
             await ensure_incident_alerts(session, alerts, evaluation)
     except Exception:
-        # The heartbeat is already saved; the next check evaluates (and queues) again
         await session.rollback()
         logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
     return heartbeat
@@ -58,7 +56,7 @@ async def _due_monitor_ids(
             select(Monitor.id)
             .where(
                 Monitor.is_active.is_(True),
-                Monitor.monitor_type == "http",
+                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),
                 Monitor.next_check_at <= now,
             )
             .order_by(Monitor.next_check_at)
