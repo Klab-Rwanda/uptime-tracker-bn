@@ -19,7 +19,7 @@ async def run_with_retry(monitor: Monitor, *, sleep: Sleep = asyncio.sleep) -> C
     Waits retry_interval_seconds between attempts, so a struggling site isn't
     hit several times in a row. Only the final result is returned (and stored).
     """
-    check = _build_check(monitor)
+    check = build_check(monitor)
 
     result = await check.run()
     for _ in range(max(monitor.retry_count, 0)):
@@ -30,7 +30,7 @@ async def run_with_retry(monitor: Monitor, *, sleep: Sleep = asyncio.sleep) -> C
     return result
 
 
-def _build_check(monitor: Monitor) -> BaseCheck:
+def build_check(monitor: Monitor) -> BaseCheck:
     """Pick the right check class for this monitor type."""
     monitor_id = str(monitor.id)
     t = monitor.monitor_type
@@ -53,6 +53,7 @@ def _build_check(monitor: Monitor) -> BaseCheck:
             host=host,
             port=int(port_str),
             timeout_seconds=monitor.timeout_seconds,
+            allow_private=get_settings().monitor_allow_private_targets,
         )
 
     if t == "dns":
