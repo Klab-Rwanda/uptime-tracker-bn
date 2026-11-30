@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.models.monitor import Monitor
-from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorUpdate, MonitorStatsResponse
+from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorStatsResponse, MonitorUpdate
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
@@ -369,21 +369,22 @@ async def get_monitor_stats(
         user_id=current.user.id,
     )
 
-    rows = await session.execute(
+    result = await session.execute(
         select(Monitor.current_status, func.count(Monitor.id))
         .where(Monitor.organization_id == organization_id)
         .group_by(Monitor.current_status)
     )
 
-    status_counts = {"up": 0, "down": 0, "pending": 0, "paused": 0, "maintenance": 0}
+    status_counts: dict[str, int] = {"up": 0, "down": 0, "pending": 0, "paused": 0, "maintenance": 0}
     total = 0
-    for status_key, count in rows:
-        key = status_key.lower()
+    for row in result:
+        key = str(row[0]).lower()
+        count = int(row[1])
         if key in status_counts:
             status_counts[key] = count
         total += count
 
-    last_refreshed = await session.scalar(
+    last_refreshed: datetime | None = await session.scalar(
         select(func.max(Monitor.last_checked_at)).where(
             Monitor.organization_id == organization_id
         )

@@ -12,11 +12,11 @@ POLL_INTERVAL_SECONDS = 30
 
 async def run_scheduler() -> None:
     logger.info("Scheduler started")
-    alerts = SqlDeliveryStore(engine)  # incidents queue their alerts here
+    alerts = SqlDeliveryStore(engine)  
 
     while True:
         try:
-            # A session factory, not one session: each monitor gets its own
+           
             checked = await run_due_monitors(sessionLocal, alerts=alerts)
             if checked:
                 logger.info("monitors checked", extra={"count": checked})
