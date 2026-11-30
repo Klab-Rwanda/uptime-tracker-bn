@@ -14,7 +14,6 @@ from app.monitors.schemas import (
     MonitorStatusEnvelope,
     MonitorStatusResponse,
     MonitorTestEnvelope,
-    MonitorTestResponse,
     MonitorUpdate,
     StatusValuesEnvelope,
     StatusValuesResponse,
@@ -188,15 +187,10 @@ async def test_monitor(
     current: MonitorsWrite,
     session: DatabaseSession,
 ) -> MonitorTestEnvelope:
+    """Run one check now and return its result. Nothing is stored."""
     result = await service.test_monitor(
         session,
         monitor_id=monitor_id,
         current=current,
     )
-    return MonitorTestEnvelope(
-        data=MonitorTestResponse(
-            monitor_id=UUID(result["monitor_id"]),
-            status=result["status"],
-            message=result["message"],
-        )
-    )
+    return MonitorTestEnvelope(data=result)

@@ -440,10 +440,21 @@ async def test_pause_resume_and_filtering(client: AsyncClient) -> None:
     assert m2_id in tcp_ids
     assert m1_id not in tcp_ids
 
-    # Test monitor endpoint
-    test_resp = await client.post(
-        f"/v1/monitors/{m2_id}/test",
-        headers=bearer(data["editor"]),
-    )
+    # Test monitor endpoint: runs one real check now (network faked here)
+    async def public_dns(host, port):
+        return ["93.184.216.34"]
+
+    async def refused(host, port):
+        raise ConnectionRefusedError
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr("app.checks.tcp_check.system_resolver", public_dns)
+        mp.setattr("asyncio.open_connection", refused)
+        test_resp = await client.post(
+            f"/v1/monitors/{m2_id}/test",
+            headers=bearer(data["editor"]),
+        )
     assert test_resp.status_code == 200
-    assert test_resp.json()["data"]["status"] == "queued"
+    result = test_resp.json()["data"]
+    assert (result["status"], result["message"]) == ("down", "Connection failed (ConnectionRefusedError)")
+    assert result["checked_at"] is not None
