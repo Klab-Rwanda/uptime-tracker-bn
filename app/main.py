@@ -21,6 +21,7 @@ from app.routes import health
 from app.routes.checks import router as checks_router
 from app.status_pages.router import public_router as public_status_router
 from app.status_pages.router import router as status_pages_router
+from app.uptime.router import router as uptime_router
 from app.util.config import get_settings
 from app.util.cors import register_cors
 from app.util.database import dispose_engine
@@ -62,6 +63,7 @@ app.include_router(invitations_router)
 app.include_router(projects_router)
 app.include_router(monitors_router)
 app.include_router(heartbeats_router)
+app.include_router(uptime_router)
 app.include_router(incidents_router)
 app.include_router(maintenance_router)
 app.include_router(status_pages_router)
