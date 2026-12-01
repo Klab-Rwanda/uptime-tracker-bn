@@ -24,6 +24,7 @@ from app.incidents.schemas import (
     ResolveRequest,
 )
 from app.models.incident import Incident, IncidentEvent
+from app.models.monitor import Monitor
 from app.services.incident_logic import InvalidIncidentTransition
 from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
@@ -104,6 +105,11 @@ async def get_incident(
     )
 
 
+
+async def _monitor_name(session: AsyncSession, monitor_id: UUID) -> str | None:
+    monitor = await session.get(Monitor, monitor_id)
+    return monitor.name if monitor else None
+
 @router.post("/{incident_id}/acknowledge", response_model=IncidentEnvelope)
 async def acknowledge_incident(
     incident_id: UUID, current: CurrentAuth, session: DatabaseSession
@@ -118,7 +124,9 @@ async def acknowledge_incident(
     except service.IncidentNotFound:
         raise incident_not_found() from None
     await publish_event(
-        incident.organization_id, "incident.acknowledged", incident_event_data(incident)
+        incident.organization_id,
+        "incident.acknowledged",
+        incident_event_data(incident, await _monitor_name(session, incident.monitor_id)),
     )
     return IncidentEnvelope(data=_incident(incident))
 
@@ -146,7 +154,9 @@ async def resolve_incident(
     # reloading it lazily isn't possible in async code
     response = IncidentEnvelope(data=_incident(incident))
     await publish_event(
-        incident.organization_id, "incident.resolved", incident_event_data(incident)
+        incident.organization_id,
+        "incident.resolved",
+        incident_event_data(incident, await _monitor_name(session, incident.monitor_id)),
     )
     try:
         await enqueue_incident_alerts(session, alerts, incident, AlertEvent.RESOLVED)

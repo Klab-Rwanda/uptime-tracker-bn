@@ -61,10 +61,11 @@ async def publish_event(
         logger.debug("live update could not be delivered")
 
 
-def incident_event_data(incident: Incident) -> dict[str, Any]:
+def incident_event_data(incident: Incident, monitor_name: str | None) -> dict[str, Any]:
     return {
         "incident_id": incident.id,
         "monitor_id": incident.monitor_id,
+        "monitor_name": monitor_name,
         "title": incident.title,
         "status": incident.status,
         "started_at": incident.started_at,

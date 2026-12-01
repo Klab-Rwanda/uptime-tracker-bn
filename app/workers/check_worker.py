@@ -40,6 +40,7 @@ async def run_monitor(
     queue the alerts for it (when `alerts` is given)."""
     monitor_id = monitor.id  # read before commits expire the object
     organization_id = monitor.organization_id
+    monitor_name = monitor.name
     previous_status = monitor.current_status
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
@@ -64,17 +65,19 @@ async def run_monitor(
         await session.rollback()
         logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
     else:
-        await publish_incident_change(evaluation)
+        await publish_incident_change(evaluation, monitor_name)
     return heartbeat
 
 
-async def publish_incident_change(evaluation: Evaluation) -> None:
+async def publish_incident_change(evaluation: Evaluation, monitor_name: str) -> None:
     """Tell browsers when this check opened or resolved an incident."""
     incident = evaluation.incident
     if incident is None or evaluation.action not in (IncidentAction.OPEN, IncidentAction.RESOLVE):
         return
     event = "incident.opened" if evaluation.action is IncidentAction.OPEN else "incident.resolved"
-    await publish_event(incident.organization_id, event, incident_event_data(incident))
+    await publish_event(
+        incident.organization_id, event, incident_event_data(incident, monitor_name)
+    )
 
 
 async def _due_monitor_ids(
