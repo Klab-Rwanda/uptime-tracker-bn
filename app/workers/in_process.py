@@ -40,6 +40,8 @@ async def keep_running(
 @asynccontextmanager
 async def workers_in_background(
     workers: dict[str, Callable[[], Awaitable[None]]] | None = None,
+    *,
+    announce: bool = True,
 ) -> AsyncIterator[list[asyncio.Task[None]]]:
     """Start the workers for as long as the `async with` block runs."""
     workers = workers or {"scheduler": run_scheduler, "delivery": run_delivery_worker}
@@ -47,10 +49,11 @@ async def workers_in_background(
         asyncio.create_task(keep_running(name, run), name=f"worker:{name}")
         for name, run in workers.items()
     ]
-    logger.warning(
-        "Workers are running inside the API process: run only ONE API instance",
-        extra={"workers": list(workers)},
-    )
+    if announce:
+        logger.warning(
+            "Workers are running inside the API process: run only ONE API instance",
+            extra={"workers": list(workers)},
+        )
     try:
         yield tasks
     finally:
