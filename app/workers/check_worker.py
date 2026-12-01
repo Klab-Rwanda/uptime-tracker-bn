@@ -37,7 +37,10 @@ async def run_monitor(
 ) -> Heartbeat:
     """Check one monitor, store the heartbeat, open/resolve its incident, and
     queue the alerts for it (when `alerts` is given)."""
-    monitor_id = monitor.id  
+    monitor_id = monitor.id
+    organization_id = monitor.organization_id
+    previous_status = monitor.current_status
+    monitor_name = monitor.name
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
     await publish_event(
@@ -83,7 +86,7 @@ async def _due_monitor_ids(
             select(Monitor.id)
             .where(
                 Monitor.is_active.is_(True),
-                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),
+                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),  # push monitors are never polled
                 Monitor.next_check_at <= now,
             )
             .order_by(Monitor.next_check_at)

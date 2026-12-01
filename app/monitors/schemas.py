@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
@@ -65,6 +66,9 @@ class MonitorCreate(BaseModel):
                 raise ValueError("TCP target port must be between 1 and 65535")
         elif monitor_type == "dns" and ("://" in target or "/" in target or not target):
             raise ValueError("DNS target must be a valid hostname or domain")
+        elif monitor_type == "push":
+            # target is ignored for push monitors — we generate the token ourselves
+            self.target = secrets.token_urlsafe(32)
 
         return self
 
@@ -123,6 +127,7 @@ class MonitorResponse(BaseModel):
     regions: list[str] | None = None
     notification_channel_ids: list[str] | None = None
     is_active: bool
+    push_token: str | None = None
     created_at: datetime
     updated_at: datetime
 

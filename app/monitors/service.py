@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -58,6 +59,7 @@ def to_monitor_response(monitor: Monitor) -> MonitorResponse:
         regions=regions,
         notification_channel_ids=channels,
         is_active=monitor.is_active,
+        push_token=monitor.push_token,
         created_at=monitor.created_at,
         updated_at=monitor.updated_at,
     )
@@ -102,6 +104,7 @@ async def create_monitor(
     )
 
     now = datetime.now(UTC)
+    push_token = secrets.token_urlsafe(32) if data.type == "push" else None
     monitor = Monitor(
         organization_id=data.organization_id,
         project_id=data.project_id,
@@ -123,6 +126,7 @@ async def create_monitor(
         notification_channel_ids=(
             json.dumps(channel_ids) if channel_ids is not None else None
         ),
+        push_token=push_token,
         is_active=True,
         current_status="pending",
         next_check_at=now,
