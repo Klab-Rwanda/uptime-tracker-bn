@@ -18,7 +18,7 @@ DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 
 
 @router.post("/{push_token}", status_code=200)
-async def receive_push(push_token: str, session: DatabaseSession) -> dict:
+async def receive_push(push_token: str, session: DatabaseSession) -> dict[str, object]:
     result = await session.execute(
         select(Monitor).where(Monitor.push_token == push_token)
     )
