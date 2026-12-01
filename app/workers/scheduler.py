@@ -28,21 +28,23 @@ async def _expire_push_monitors(session: AsyncSession) -> None:
     )
     monitors = result.scalars().all()
     for monitor in monitors:
-        deadline = monitor.last_checked_at + timedelta(seconds=monitor.check_interval_seconds)  # type: ignore[operator]
-        if now > deadline:
-            monitor.current_status = "down"
-            await publish_event(
-                monitor.organization_id,
-                "monitor.checked",
-                {
-                    "monitor_id": monitor.id,
-                    "status": "down",
-                    "previous_status": "up",
-                    "check_status": "down",
-                    "response_time_ms": None,
-                    "checked_at": now,
-                },
-            )
+        last_checked_at = monitor.last_checked_at
+        if isinstance(last_checked_at, datetime):
+            deadline = last_checked_at + timedelta(seconds=monitor.check_interval_seconds)
+            if now > deadline:
+                monitor.current_status = "down"
+                await publish_event(
+                    monitor.organization_id,
+                    "monitor.checked",
+                    {
+                        "monitor_id": monitor.id,
+                        "status": "down",
+                        "previous_status": "up",
+                        "check_status": "down",
+                        "response_time_ms": None,
+                        "checked_at": now,
+                    },
+                )
     await session.commit()
 
 
