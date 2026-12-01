@@ -203,10 +203,11 @@ async def test_the_setting_decides_whether_the_api_starts_them(monkeypatch, enab
     events: list[str] = []
 
     @asynccontextmanager
-    async def fake_workers():
-        events.append("started")
+    async def fake_workers(workers=None, *, announce=True):
+        name = "live-updates" if workers and "live-updates" in workers else "checks"
+        events.append(f"started {name}")
         yield []
-        events.append("stopped")
+        events.append(f"stopped {name}")
 
     async def nothing() -> None:
         return None
@@ -216,7 +217,9 @@ async def test_the_setting_decides_whether_the_api_starts_them(monkeypatch, enab
     monkeypatch.setattr(main_module, "close_redis_client", nothing)
     try:
         async with main_module.lifespan(app):
-            assert events == (["started"] if enabled else [])
-        assert events == (["started", "stopped"] if enabled else [])
+            # Live updates always run; the checks only when the setting is on
+            assert events == ["started live-updates"] + (["started checks"] if enabled else [])
+        assert events[-1] == "stopped live-updates"
+        assert ("stopped checks" in events) is enabled
     finally:
         get_settings.cache_clear()
