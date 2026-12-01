@@ -1,5 +1,4 @@
 import asyncio
-import pytest
 
 import pytest
 
@@ -7,7 +6,6 @@ from app.checks.tcp_check import TCPCheck
 
 
 async def public_dns(host, port):
-    """Fake DNS: every name is a public address, so no test touches the network."""
     return ["93.184.216.34"]
 
 
@@ -15,22 +13,6 @@ def make_check(host="example.com", port=443, timeout_seconds=5, resolver=public_
     return TCPCheck(
         monitor_id="m1", host=host, port=port, timeout_seconds=timeout_seconds, resolver=resolver, **kwargs
     )
-
-
-# --- helpers ------------------------------------------------------------------
-
-
-def open_connection_ok(host, port):
-    """Simulates a successful TCP handshake."""
-    reader = asyncio.StreamReader()
-    protocol = asyncio.StreamReaderProtocol(reader)
-    writer = asyncio.StreamWriter(None, protocol, reader, asyncio.get_event_loop())  # type: ignore[arg-type]
-    future: asyncio.Future = asyncio.get_event_loop().create_future()
-    future.set_result((reader, writer))
-    return future
-
-
-# --- results ------------------------------------------------------------------
 
 
 async def test_up_when_connection_succeeds(monkeypatch):
@@ -58,7 +40,6 @@ async def test_down_on_connection_refused(monkeypatch):
     result = await make_check().run()
     assert result.status == "down"
     assert result.error_message == "Connection failed (OSError)"
-    # Raw OS message must not leak (could contain internal IPs)
     assert "Connection refused" not in result.error_message
 
 
@@ -125,7 +106,6 @@ async def never_connect(monkeypatch):
     monkeypatch.setattr("asyncio.open_connection", fake_open)
 
 
-
 @pytest.mark.parametrize(
     "ips",
     [["127.0.0.1"], ["10.0.0.5"], ["192.168.1.10"], ["169.254.169.254"], ["::1"], ["93.184.216.34", "10.0.0.5"]],
@@ -168,7 +148,7 @@ async def test_connects_to_the_checked_ip_not_the_name(monkeypatch):
 
     monkeypatch.setattr("asyncio.open_connection", fake_open)
     await make_check(resolver=dns_answering("93.184.216.34")).run()
-    assert seen == ["93.184.216.34"]  # a second DNS answer can't swap in a private IP
+    assert seen == ["93.184.216.34"]
 
 
 async def test_unresolvable_host_is_down(monkeypatch):

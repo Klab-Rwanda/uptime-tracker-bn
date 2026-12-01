@@ -35,8 +35,6 @@ async def run_monitor(
     check: CheckRunner = run_with_retry,
     alerts: DeliveryStore | None = None,
 ) -> Heartbeat:
-    """Check one monitor, store the heartbeat, open/resolve its incident, and
-    queue the alerts for it (when `alerts` is given)."""
     monitor_id = monitor.id
     organization_id = monitor.organization_id
     previous_status = monitor.current_status
@@ -68,7 +66,6 @@ async def run_monitor(
 
 
 async def publish_incident_change(evaluation: Evaluation, monitor_name: str) -> None:
-    """Tell browsers when this check opened or resolved an incident."""
     incident = evaluation.incident
     if incident is None or evaluation.action not in (IncidentAction.OPEN, IncidentAction.RESOLVE):
         return
@@ -86,7 +83,7 @@ async def _due_monitor_ids(
             select(Monitor.id)
             .where(
                 Monitor.is_active.is_(True),
-                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),  # push monitors are never polled
+                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),
                 Monitor.next_check_at <= now,
             )
             .order_by(Monitor.next_check_at)
@@ -103,11 +100,6 @@ async def run_due_monitors(
     concurrency: int = DEFAULT_CONCURRENCY,
     now: datetime | None = None,
 ) -> int:
-    """Check every due monitor. Returns how many were checked successfully.
-
-    Each monitor gets its own session, so one failure (a crash, a database
-    error) can't leave a shared session broken for the rest of the batch.
-    """
     monitor_ids = await _due_monitor_ids(session_factory, now or datetime.now(UTC))
     semaphore = asyncio.Semaphore(concurrency)
 
@@ -115,10 +107,9 @@ async def run_due_monitors(
         async with semaphore, session_factory() as session:
             monitor = await session.get(Monitor, monitor_id)
             if monitor is None or not monitor.is_active:
-                return False  # deleted or paused since the batch was selected
+                return False
             try:
                 await run_monitor(session, monitor, check=check, alerts=alerts)
-            # Isolate every monitor: whatever goes wrong, the others still run
             except Exception:
                 await session.rollback()
                 logger.exception("Failed to run monitor", extra={"monitor_id": str(monitor_id)})

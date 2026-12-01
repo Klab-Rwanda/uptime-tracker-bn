@@ -8,8 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.monitor import Monitor
 from app.services.notifications.sql_store import SqlDeliveryStore
 from app.util.database import engine, sessionLocal
-from app.workers.check_worker import run_due_monitors
 from app.websocket.events import publish_event
+from app.workers.check_worker import run_due_monitors
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +17,6 @@ POLL_INTERVAL_SECONDS = 30
 
 
 async def _expire_push_monitors(session: AsyncSession) -> None:
-    """Flip push monitors to 'down' if no ping arrived within their interval."""
     now = datetime.now(UTC)
     result = await session.execute(
         select(Monitor).where(

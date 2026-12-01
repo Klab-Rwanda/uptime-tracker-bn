@@ -156,8 +156,8 @@ class MonitorStatusEnvelope(BaseModel):
 
 class MonitorTestResponse(BaseModel):
     monitor_id: UUID
-    status: str  # "up" or "down": the result of one check run now
-    message: str  # why it failed, or "Check passed"
+    status: str
+    message: str
     response_time_ms: int | None = None
     checked_at: datetime | None = None
 
