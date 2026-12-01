@@ -180,3 +180,67 @@ async def test_dashboard_summary_aggregation(client: AsyncClient) -> None:
         headers=bearer(outsider_tokens),
     )
     assert outsider_resp.status_code in (403, 404)
+
+
+async def test_monitor_stats(client: AsyncClient) -> None:
+    owner_tokens = await create_account(client, "stats_owner@example.com")
+
+    org_resp = await client.post(
+        "/v1/organizations",
+        json={"name": "Stats Org"},
+        headers=bearer(owner_tokens),
+    )
+    org_id = org_resp.json()["data"]["id"]
+
+    await client.post(
+        "/v1/monitors",
+        json={"organization_id": org_id, "name": "M1", "type": "http", "target": "https://a.example.com"},
+        headers=bearer(owner_tokens),
+    )
+    m2 = await client.post(
+        "/v1/monitors",
+        json={"organization_id": org_id, "name": "M2", "type": "tcp", "target": "b.example.com:80"},
+        headers=bearer(owner_tokens),
+    )
+    await client.post(f"/v1/monitors/{m2.json()['data']['id']}/pause", headers=bearer(owner_tokens))
+
+    resp = await client.get(f"/v1/monitors/stats?organization_id={org_id}", headers=bearer(owner_tokens))
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total_monitors"] == 2
+    assert data["status_counts"]["pending"] == 1
+    assert data["status_counts"]["paused"] == 1
+    assert "last_refreshed" in data
+
+
+async def test_status_values(client: AsyncClient) -> None:
+    resp = await client.get("/v1/monitors/status-values")
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert set(data["values"]) == {"up", "down", "pending", "paused", "maintenance"}
+    assert "up" in data["labels"]
+
+
+async def test_consolidated_dashboard(client: AsyncClient) -> None:
+    owner_tokens = await create_account(client, "consolidated_owner@example.com")
+
+    org_resp = await client.post(
+        "/v1/organizations",
+        json={"name": "Consolidated Org"},
+        headers=bearer(owner_tokens),
+    )
+    org_id = org_resp.json()["data"]["id"]
+
+    await client.post(
+        "/v1/monitors",
+        json={"organization_id": org_id, "name": "API", "type": "http", "target": "https://api.example.com"},
+        headers=bearer(owner_tokens),
+    )
+
+    resp = await client.get(f"/v1/dashboard?organization_id={org_id}", headers=bearer(owner_tokens))
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total_monitors"] == 1
+    assert len(data["monitors"]) == 1
+    assert data["monitors"][0]["name"] == "API"
+    assert "recent_incidents" in data

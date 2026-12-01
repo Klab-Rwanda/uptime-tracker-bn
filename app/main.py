@@ -17,6 +17,7 @@ from app.notification_channels.router import router as notification_channels_rou
 from app.organizations.router import invitations_router
 from app.organizations.router import router as organizations_router
 from app.projects.router import router as projects_router
+from app.push.router import router as push_router
 from app.routes import health
 from app.routes.checks import router as checks_router
 from app.status_pages.router import public_router as public_status_router
@@ -75,6 +76,7 @@ app.include_router(dashboard_router)
 app.include_router(ws_router)
 app.include_router(health.router)
 app.include_router(checks_router)
+app.include_router(push_router)
 
 
 # Restored: a merge dropped this handler, which turned every APIError (401, 403,
