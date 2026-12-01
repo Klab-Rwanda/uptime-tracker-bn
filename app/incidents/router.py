@@ -27,6 +27,7 @@ from app.models.incident import Incident, IncidentEvent
 from app.services.incident_logic import InvalidIncidentTransition
 from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
+from app.websocket.events import incident_event_data, publish_event
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,9 @@ async def acknowledge_incident(
         raise _conflict(exc) from exc
     except service.IncidentNotFound:
         raise incident_not_found() from None
+    await publish_event(
+        incident.organization_id, "incident.acknowledged", incident_event_data(incident)
+    )
     return IncidentEnvelope(data=_incident(incident))
 
 
@@ -141,6 +145,9 @@ async def resolve_incident(
     # Build the answer now: a rollback below would expire `incident`, and
     # reloading it lazily isn't possible in async code
     response = IncidentEnvelope(data=_incident(incident))
+    await publish_event(
+        incident.organization_id, "incident.resolved", incident_event_data(incident)
+    )
     try:
         await enqueue_incident_alerts(session, alerts, incident, AlertEvent.RESOLVED)
     except Exception:

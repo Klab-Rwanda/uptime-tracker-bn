@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser, scoped
+from app.models.monitor import Monitor
 from app.monitors import service
 from app.monitors.schemas import (
     MonitorCreate,
@@ -19,12 +20,27 @@ from app.monitors.schemas import (
     StatusValuesResponse,
 )
 from app.util.database import get_db_session
+from app.websocket.events import publish_event
 
 router = APIRouter(prefix="/v1/monitors", tags=["monitors"])
 
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 MonitorsRead = Annotated[AuthenticatedUser, Depends(scoped("monitors:read"))]
 MonitorsWrite = Annotated[AuthenticatedUser, Depends(scoped("monitors:write"))]
+
+
+async def _announce(monitor: Monitor, action: str) -> None:
+    """Live update for browsers watching this organization."""
+    await publish_event(
+        monitor.organization_id,
+        "monitor.changed",
+        {
+            "monitor_id": monitor.id,
+            "action": action,
+            "status": monitor.current_status,
+            "is_active": monitor.is_active,
+        },
+    )
 
 
 @router.get("/stats", response_model=MonitorStatsEnvelope)
@@ -72,6 +88,7 @@ async def create_monitor(
         data=request,
         current=current,
     )
+    await _announce(monitor, "created")
     return MonitorEnvelope(data=service.to_monitor_response(monitor))
 
 
@@ -124,6 +141,7 @@ async def update_monitor(
         data=request,
         current=current,
     )
+    await _announce(monitor, "updated")
     return MonitorEnvelope(data=service.to_monitor_response(monitor))
 
 
@@ -133,11 +151,15 @@ async def delete_monitor(
     current: MonitorsWrite,
     session: DatabaseSession,
 ) -> Response:
+    existing = await session.get(Monitor, monitor_id)
+    organization_id = existing.organization_id if existing else None
     await service.delete_monitor(
         session,
         monitor_id=monitor_id,
         current=current,
     )
+    if organization_id is not None:
+        await publish_event(organization_id, "monitor.deleted", {"monitor_id": monitor_id})
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -152,6 +174,7 @@ async def pause_monitor(
         monitor_id=monitor_id,
         current=current,
     )
+    await _announce(monitor, "paused")
     return MonitorStatusEnvelope(
         data=MonitorStatusResponse(
             id=monitor.id,
@@ -172,6 +195,7 @@ async def resume_monitor(
         monitor_id=monitor_id,
         current=current,
     )
+    await _announce(monitor, "resumed")
     return MonitorStatusEnvelope(
         data=MonitorStatusResponse(
             id=monitor.id,
