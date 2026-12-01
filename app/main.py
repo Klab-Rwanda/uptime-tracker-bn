@@ -28,6 +28,7 @@ from app.util.errors import register_error_handlers
 from app.util.logs import register_logging
 from app.util.metrics import register_metrics
 from app.util.redis import close_redis_client
+from app.websocket.events import forward_events
 from app.websocket.router import router as ws_router
 from app.workers.in_process import workers_in_background
 
@@ -35,6 +36,10 @@ from app.workers.in_process import workers_in_background
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     async with AsyncExitStack() as stack:
+        # Live updates: deliver events from any process to connected browsers
+        await stack.enter_async_context(
+            workers_in_background({"live-updates": forward_events}, announce=False)
+        )
         if get_settings().run_workers_in_api:
             await stack.enter_async_context(workers_in_background())
         try:
