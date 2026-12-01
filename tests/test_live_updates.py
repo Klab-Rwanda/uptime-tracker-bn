@@ -7,13 +7,18 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from starlette.websockets import WebSocketDisconnect
 
+from app.auth.errors import APIError
 from app.checks.result import CheckResult
+from app.main import app
 from app.models.monitor import Monitor
 from app.organizations.models import Organization
 from app.websocket import events
 from app.websocket.manager import manager
+from app.websocket.router import WebSocketForbidden
 from app.workers.check_worker import run_due_monitors
 from tests.conftest import dispose_test_engine, make_test_engine
 
@@ -157,4 +162,34 @@ async def test_the_worker_announces_checks_and_incidents(sessions, monkeypatch):
     assert kinds.count("incident.opened") == 1  # once, not on every failed check
     checked = [data for kind, data in sent if kind == "monitor.checked"]
     assert checked[-1]["status"] == "down" and checked[-1]["check_status"] == "down"
+    [opened] = [data for kind, data in sent if kind == "incident.opened"]
+    assert opened["monitor_name"] == "API" and opened["incident_id"] is not None
+
+
+# --- refused connections say why --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (ValueError("Invalid JWT token"), 4401),
+        (ValueError("Session revoked or expired"), 4401),
+        (WebSocketForbidden("API key lacks the monitors:read scope"), 4403),
+        (APIError(404, "organization_not_found", "Organization not found"), 4403),
+    ],
+)
+def test_refused_connections_close_with_a_code(monkeypatch, error, code):
+    async def refuse(token, organization_id):
+        raise error
+
+    monkeypatch.setattr("app.websocket.router._authenticate_ws", refuse)
+    url = f"/v1/ws?token=x&organization_id={uuid4()}"
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(url) as ws,
+        pytest.raises(WebSocketDisconnect) as info,
+    ):
+        ws.receive_text()
+    assert info.value.code == code
+
 
