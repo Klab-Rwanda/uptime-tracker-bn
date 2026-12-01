@@ -22,7 +22,6 @@ from app.projects.models import Project
 from app.services.status import build_check
 
 WRITE_ROLES = ("owner", "admin", "editor")
-# A test may run a little past the monitor's own timeout before we give up
 TEST_GRACE_SECONDS = 5
 ADMIN_ROLES = ("owner", "admin")
 
