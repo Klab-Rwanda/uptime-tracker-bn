@@ -1,10 +1,3 @@
-"""Uptime reports: what share of checks found a monitor up.
-
-uptime = up checks / (up + down) checks. "pending" results are left out, and so
-are checks made while a maintenance window covered the monitor: planned work
-should not count as downtime. Periods end now and start on a UTC hour (24h) or
-UTC midnight (7d, 30d), so the buckets line up with clock hours and days.
-"""
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
