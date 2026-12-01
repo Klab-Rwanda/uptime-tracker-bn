@@ -10,11 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.checks.result import CheckResult
 from app.incidents.alerts import ensure_incident_alerts
 from app.incidents.history import SqlCheckHistory
-from app.incidents.service import evaluate_monitor
+from app.incidents.service import Evaluation, evaluate_monitor
 from app.models.heartbeat import Heartbeat
 from app.models.monitor import Monitor
+from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
+from app.websocket.events import incident_event_data, publish_event
 from app.workers.heartbeat import save_heartbeat
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,18 @@ async def run_monitor(
     monitor_id = monitor.id  
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
+    await publish_event(
+        organization_id,
+        "monitor.checked",
+        {
+            "monitor_id": monitor_id,
+            "status": monitor.current_status,
+            "previous_status": previous_status,
+            "check_status": heartbeat.status,
+            "response_time_ms": heartbeat.response_time_ms,
+            "checked_at": heartbeat.checked_at,
+        },
+    )
     try:
         evaluation = await evaluate_monitor(session, monitor_id, SqlCheckHistory(session))
         if alerts is not None:
@@ -45,7 +59,20 @@ async def run_monitor(
     except Exception:
         await session.rollback()
         logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
+    else:
+        await publish_incident_change(evaluation, monitor_name)
     return heartbeat
+
+
+async def publish_incident_change(evaluation: Evaluation, monitor_name: str) -> None:
+    """Tell browsers when this check opened or resolved an incident."""
+    incident = evaluation.incident
+    if incident is None or evaluation.action not in (IncidentAction.OPEN, IncidentAction.RESOLVE):
+        return
+    event = "incident.opened" if evaluation.action is IncidentAction.OPEN else "incident.resolved"
+    await publish_event(
+        incident.organization_id, event, incident_event_data(incident, monitor_name)
+    )
 
 
 async def _due_monitor_ids(

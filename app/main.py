@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -21,22 +21,34 @@ from app.routes import health
 from app.routes.checks import router as checks_router
 from app.status_pages.router import public_router as public_status_router
 from app.status_pages.router import router as status_pages_router
+from app.uptime.router import router as uptime_router
+from app.util.config import get_settings
 from app.util.cors import register_cors
 from app.util.database import dispose_engine
 from app.util.errors import register_error_handlers
 from app.util.logs import register_logging
 from app.util.metrics import register_metrics
 from app.util.redis import close_redis_client
+from app.websocket.events import forward_events
 from app.websocket.router import router as ws_router
+from app.workers.in_process import workers_in_background
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
-    try:
-        yield
-    finally:
-        await dispose_engine()
-        await close_redis_client()
+    async with AsyncExitStack() as stack:
+        # Live updates: deliver events from any process to connected browsers
+        await stack.enter_async_context(
+            workers_in_background({"live-updates": forward_events}, announce=False)
+        )
+        if get_settings().run_workers_in_api:
+            await stack.enter_async_context(workers_in_background())
+        try:
+            yield
+        finally:
+            await stack.aclose()  # stop the workers before closing what they use
+            await dispose_engine()
+            await close_redis_client()
 
 
 app = FastAPI(title="PulseMonitor API", version="0.1.0", lifespan=lifespan)
@@ -51,6 +63,7 @@ app.include_router(invitations_router)
 app.include_router(projects_router)
 app.include_router(monitors_router)
 app.include_router(heartbeats_router)
+app.include_router(uptime_router)
 app.include_router(incidents_router)
 app.include_router(maintenance_router)
 app.include_router(status_pages_router)

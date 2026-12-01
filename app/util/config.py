@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # Frontend addresses allowed to call the API from a browser, comma-separated,
     # e.g. "http://localhost:3000,https://app.example.com". Empty: no browser access.
     cors_origins: str = ""
+    # Run the scheduler and alert delivery inside the API process. For hosting
+    # without a separate worker (e.g. Render free). Only with ONE API instance.
+    run_workers_in_api: bool = False
 
     # Webhooks
     # DEV ONLY: allows http:// and private/local targets. Must stay false in production.

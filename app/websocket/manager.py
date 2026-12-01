@@ -1,11 +1,8 @@
-import json
 import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import WebSocket
-
-from app.util.redis import get_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +41,8 @@ class ConnectionManager:
         event_type: str,
         data: dict,
     ) -> None:
+        """Send to THIS process's connections only. To reach every process
+        (workers included), use app.websocket.events.publish_event."""
         payload = {
             "type": event_type,
             "organization_id": str(organization_id),
@@ -51,14 +50,6 @@ class ConnectionManager:
             "timestamp": datetime.now(UTC).isoformat(),
         }
         await self.broadcast_to_org(organization_id, payload)
-
-        try:
-            redis = get_redis_client()
-            channel = f"org:{organization_id}:events"
-            await redis.publish(channel, json.dumps(payload))
-        # Redis is optional for live updates: never let it break the request
-        except Exception as error:  # noqa: BLE001
-            logger.debug("Redis publish not available: %s", error)
 
 
 manager = ConnectionManager()

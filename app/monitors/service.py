@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC, datetime
 from uuid import UUID
@@ -8,12 +9,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.models.monitor import Monitor
-from app.monitors.schemas import MonitorCreate, MonitorResponse, MonitorStatsResponse, MonitorUpdate
+from app.monitors.schemas import (
+    MonitorCreate,
+    MonitorResponse,
+    MonitorStatsResponse,
+    MonitorTestResponse,
+    MonitorUpdate,
+)
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
+from app.services.status import build_check
 
 WRITE_ROLES = ("owner", "admin", "editor")
+# A test may run a little past the monitor's own timeout before we give up
+TEST_GRACE_SECONDS = 5
 ADMIN_ROLES = ("owner", "admin")
 
 
@@ -333,7 +343,7 @@ async def test_monitor(
     *,
     monitor_id: UUID,
     current: AuthenticatedUser,
-) -> dict[str, str]:
+) -> MonitorTestResponse:
     monitor = await session.get(Monitor, monitor_id)
     if monitor is None:
         raise APIError(404, "monitor_not_found", "Monitor not found")
@@ -350,11 +360,31 @@ async def test_monitor(
             "An editor role or higher is required to test a monitor",
         )
 
-    return {
-        "monitor_id": str(monitor.id),
-        "status": "queued",
-        "message": f"Test check for monitor '{monitor.name}' enqueued successfully",
-    }
+    # Run ONE check now and report it. Nothing is stored: a test must not count
+    # toward incidents, or pressing "Test" could send alerts.
+    try:
+        check = build_check(monitor)
+    except ValueError:
+        raise APIError(
+            422, "validation_error", "This monitor type can't be tested yet"
+        ) from None
+    try:
+        result = await asyncio.wait_for(
+            check.run(), timeout=monitor.timeout_seconds + TEST_GRACE_SECONDS
+        )
+    except TimeoutError:
+        return MonitorTestResponse(
+            monitor_id=monitor.id,
+            status="down",
+            message=f"No answer within {monitor.timeout_seconds}s",
+        )
+    return MonitorTestResponse(
+        monitor_id=monitor.id,
+        status=result.status,
+        message=result.error_message or "Check passed",
+        response_time_ms=result.response_time_ms,
+        checked_at=result.checked_at,
+    )
 
 
 async def get_monitor_stats(
