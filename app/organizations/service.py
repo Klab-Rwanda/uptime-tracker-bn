@@ -120,6 +120,12 @@ async def _get_org_membership(
     row = result.first()
     if row is None:
         raise APIError(404, "organization_not_found", "Organization not found")
+    if row[0].suspended_at is not None:
+        raise APIError(
+            403,
+            "organization_suspended",
+            "This organization is suspended. Please contact support.",
+        )
     return row[0], row[1]
 
 
