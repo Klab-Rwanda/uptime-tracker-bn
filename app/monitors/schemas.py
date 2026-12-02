@@ -132,6 +132,8 @@ class MonitorResponse(BaseModel):
     notification_channel_ids: list[str] | None = None
     is_active: bool
     push_token: str | None = None
+    # Push monitors: the job calls POST or GET <API address><push_path>
+    push_path: str | None = None
     created_at: datetime
     updated_at: datetime
 

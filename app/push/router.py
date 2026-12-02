@@ -1,45 +1,66 @@
-from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.errors import APIError
-from app.checks.result import CheckResult
-from app.models.monitor import Monitor
+from app.incidents.dependencies import get_alert_store
+from app.push import service
+from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
-from app.websocket.events import publish_event
-from app.workers.heartbeat import save_heartbeat
 
-router = APIRouter(prefix="/v1/push", tags=["push"])
+router = APIRouter(prefix="/v1/push", tags=["push monitors"])
 
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
+AlertStore = Annotated[DeliveryStore, Depends(get_alert_store)]
 
 
-@router.post("/{push_token}", status_code=200)
-async def receive_push(push_token: str, session: DatabaseSession) -> dict[str, object]:
-    result = await session.execute(
-        select(Monitor).where(Monitor.push_token == push_token)
+class PushReceived(BaseModel):
+    ok: bool
+    monitor_id: str
+    status: str
+    received_at: str
+
+
+class PushEnvelope(BaseModel):
+    data: PushReceived
+
+
+Status = Annotated[str | None, Query(max_length=20, description="up/success/ok or down/fail/error")]
+Message = Annotated[str | None, Query(max_length=1000, description="Why it failed, shown on the incident")]
+Duration = Annotated[int | None, Query(ge=0, le=86_400_000, description="How long the job ran, in ms")]
+
+
+async def _receive(
+    token: str, session: AsyncSession, alerts: DeliveryStore,
+    status: str | None, msg: str | None, duration_ms: int | None,
+) -> PushEnvelope:
+    heartbeat = await service.receive_push(
+        session, token=token, status=status, message=msg, duration_ms=duration_ms, alerts=alerts
     )
-    monitor = result.scalar_one_or_none()
-    if monitor is None or not monitor.is_active:
-        raise APIError(404, "monitor_not_found", "Push monitor not found")
-
-    now = datetime.now(UTC)
-    previous_status = monitor.current_status
-    check_result = CheckResult(monitor_id=str(monitor.id), status="up", checked_at=now, response_time_ms=0)
-    await save_heartbeat(session, monitor, check_result, now=now)
-    await publish_event(
-        monitor.organization_id,
-        "monitor.checked",
-        {
-            "monitor_id": monitor.id,
-            "status": monitor.current_status,
-            "previous_status": previous_status,
-            "check_status": "up",
-            "response_time_ms": 0,
-            "checked_at": now,
-        },
+    return PushEnvelope(
+        data=PushReceived(
+            ok=True,
+            monitor_id=str(heartbeat.monitor_id),
+            status=heartbeat.status,
+            received_at=heartbeat.checked_at.isoformat(),
+        )
     )
-    return {"data": {"ok": True, "monitor_id": str(monitor.id)}}
+
+
+@router.post("/{token}", response_model=PushEnvelope)
+async def push_post(
+    token: str, session: DatabaseSession, alerts: AlertStore,
+    status: Status = None, msg: Message = None, duration_ms: Duration = None,
+) -> PushEnvelope:
+    """Report a heartbeat. No login: the token in the URL is the secret."""
+    return await _receive(token, session, alerts, status, msg, duration_ms)
+
+
+@router.get("/{token}", response_model=PushEnvelope)
+async def push_get(
+    token: str, session: DatabaseSession, alerts: AlertStore,
+    status: Status = None, msg: Message = None, duration_ms: Duration = None,
+) -> PushEnvelope:
+    """The same as POST, for tools that can only send GET (e.g. curl in cron)."""
+    return await _receive(token, session, alerts, status, msg, duration_ms)
