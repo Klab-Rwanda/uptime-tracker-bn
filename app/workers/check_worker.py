@@ -16,6 +16,7 @@ from app.models.monitor import Monitor
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
+from app.util.metrics import MONITOR_CHECKS, MONITOR_RESPONSE_TIME, MONITOR_STATUS
 from app.websocket.events import incident_event_data, publish_event
 from app.workers.heartbeat import save_heartbeat
 
@@ -41,6 +42,14 @@ async def run_monitor(
     monitor_name = monitor.name
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
+    MONITOR_CHECKS.labels(monitor_type=monitor.monitor_type, status=result.status).inc()
+    if result.response_time_ms is not None:
+        MONITOR_RESPONSE_TIME.labels(monitor_type=monitor.monitor_type).observe(result.response_time_ms)
+    MONITOR_STATUS.labels(
+        monitor_id=str(monitor_id),
+        monitor_name=monitor_name,
+        monitor_type=monitor.monitor_type,
+    ).set(1 if monitor.current_status == "up" else 0)
     await publish_event(
         organization_id,
         "monitor.checked",

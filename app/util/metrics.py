@@ -1,7 +1,13 @@
 import time
 
 from fastapi import FastAPI, Request, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
 from starlette.middleware.base import BaseHTTPMiddleware
 
 REQUESTS = Counter(
@@ -17,22 +23,38 @@ LATENCY = Histogram(
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 )
 
+MONITOR_CHECKS = Counter(
+    "monitor_checks_total",
+    "Total monitor checks run",
+    ["monitor_type", "status"],
+)
+
+MONITOR_RESPONSE_TIME = Histogram(
+    "monitor_response_time_ms",
+    "Monitor check response time in milliseconds",
+    ["monitor_type"],
+    buckets=(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+)
+
+MONITOR_STATUS = Gauge(
+    "monitor_status",
+    "Current monitor status (1=up, 0=down)",
+    ["monitor_id", "monitor_name", "monitor_type"],
+)
+
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        # Don't count the metrics endpoint scraping itself
         if request.url.path == "/metrics":
             return await call_next(request)
 
         start = time.perf_counter()
-        status = 500  # used if the request crashes before a response exists
+        status = 500
         try:
             response = await call_next(request)
             status = response.status_code
             return response
         finally:
-            # Use the route TEMPLATE ("/v1/monitors/{monitor_id}"), not the real URL,
-            # otherwise every ID creates a new label value.
             route = request.scope.get("route")
             path = getattr(route, "path", "unmatched")
             elapsed = time.perf_counter() - start
