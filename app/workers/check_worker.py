@@ -14,6 +14,7 @@ from app.incidents.history import SqlCheckHistory
 from app.incidents.service import Evaluation, evaluate_monitor
 from app.models.heartbeat import Heartbeat
 from app.models.monitor import Monitor
+from app.organizations.models import Organization
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
@@ -109,7 +110,9 @@ async def _due_monitor_ids(
     async with session_factory() as session:
         result = await session.scalars(
             select(Monitor.id)
+            .join(Organization, Organization.id == Monitor.organization_id)
             .where(
+                Organization.suspended_at.is_(None),
                 Monitor.is_active.is_(True),
                 Monitor.monitor_type.in_(["http", "https", "tcp", "dns", "push"]),
                 Monitor.next_check_at <= now,

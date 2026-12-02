@@ -11,6 +11,7 @@ from app.auth.errors import APIError
 from app.checks.result import CheckResult
 from app.models.heartbeat import Heartbeat
 from app.models.monitor import Monitor
+from app.organizations.models import Organization
 from app.services.notifications.delivery import DeliveryStore
 from app.workers.check_worker import record_result
 
@@ -57,6 +58,9 @@ async def receive_push(
     )
     if monitor is None:
         raise _not_found()
+    organization = await session.get(Organization, monitor.organization_id)
+    if organization is not None and organization.suspended_at is not None:
+        raise APIError(403, "organization_suspended", "This organization is suspended")
     if not monitor.is_active:
         raise APIError(409, "monitor_paused", "This monitor is paused")
 
