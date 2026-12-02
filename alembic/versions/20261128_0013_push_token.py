@@ -14,7 +14,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute("ALTER TABLE monitors ADD COLUMN push_token VARCHAR(64) NULL UNIQUE")
+    op.execute(
+        "ALTER TABLE monitors ADD COLUMN push_token VARCHAR(64) NULL UNIQUE"
+    )
     op.execute(
         "CREATE INDEX monitors_push_token_idx ON monitors (push_token) WHERE push_token IS NOT NULL"
     )

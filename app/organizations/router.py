@@ -75,6 +75,7 @@ def _organization_response(
         name=organization.name,
         slug=organization.slug,
         role=membership.role,
+        suspended=organization.suspended_at is not None,
         created_at=organization.created_at,
         updated_at=organization.updated_at,
     )

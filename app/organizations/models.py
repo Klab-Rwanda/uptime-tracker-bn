@@ -28,6 +28,9 @@ class Organization(Base):
     slug: Mapped[str | None] = mapped_column(
         String(120), unique=True, nullable=True, index=True
     )
+    # Set by platform admins: members are locked out and nothing is checked
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    suspended_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

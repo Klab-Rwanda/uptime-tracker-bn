@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
@@ -11,7 +12,7 @@ class MonitorCreate(BaseModel):
     project_id: UUID | None = None
     name: str = Field(min_length=1, max_length=255)
     type: Literal["http", "https", "tcp", "dns", "push"]
-    target: str = Field(min_length=1)
+    target: str = Field(default="", min_length=0)
     method: str | None = Field(default="GET", max_length=10)
     interval_seconds: int = Field(default=60, ge=10, le=86400)
     timeout_seconds: int = Field(default=10, ge=1, le=120)
@@ -44,6 +45,13 @@ class MonitorCreate(BaseModel):
     def validate_target(self) -> "MonitorCreate":
         target = self.target.strip()
         monitor_type = self.type.lower()
+
+        if monitor_type == "push":
+            self.target = secrets.token_urlsafe(32)
+            return self
+
+        if not target:
+            raise ValueError("Target is required")
 
         if monitor_type in ("http", "https"):
             parsed = urlsplit(target)
@@ -123,6 +131,9 @@ class MonitorResponse(BaseModel):
     regions: list[str] | None = None
     notification_channel_ids: list[str] | None = None
     is_active: bool
+    push_token: str | None = None
+    # Push monitors: the job calls POST or GET <API address><push_path>
+    push_path: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -147,8 +158,8 @@ class MonitorStatusEnvelope(BaseModel):
 
 class MonitorTestResponse(BaseModel):
     monitor_id: UUID
-    status: str  # "up" or "down": the result of one check run now
-    message: str  # why it failed, or "Check passed"
+    status: str
+    message: str
     response_time_ms: int | None = None
     checked_at: datetime | None = None
 

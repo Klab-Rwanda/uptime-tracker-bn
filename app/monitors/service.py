@@ -1,5 +1,6 @@
 import asyncio
 import json
+import secrets
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -19,10 +20,10 @@ from app.monitors.schemas import (
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
+from app.push.service import push_path
 from app.services.status import build_check
 
 WRITE_ROLES = ("owner", "admin", "editor")
-# A test may run a little past the monitor's own timeout before we give up
 TEST_GRACE_SECONDS = 5
 ADMIN_ROLES = ("owner", "admin")
 
@@ -59,6 +60,8 @@ def to_monitor_response(monitor: Monitor) -> MonitorResponse:
         regions=regions,
         notification_channel_ids=channels,
         is_active=monitor.is_active,
+        push_token=monitor.push_token,
+        push_path=push_path(monitor.push_token) if monitor.push_token else None,
         created_at=monitor.created_at,
         updated_at=monitor.updated_at,
     )
@@ -103,6 +106,7 @@ async def create_monitor(
     )
 
     now = datetime.now(UTC)
+    push_token = secrets.token_urlsafe(32) if data.type == "push" else None
     monitor = Monitor(
         organization_id=data.organization_id,
         project_id=data.project_id,
@@ -124,6 +128,7 @@ async def create_monitor(
         notification_channel_ids=(
             json.dumps(channel_ids) if channel_ids is not None else None
         ),
+        push_token=push_token,
         is_active=True,
         current_status="pending",
         next_check_at=now,
@@ -399,21 +404,22 @@ async def get_monitor_stats(
         user_id=current.user.id,
     )
 
-    rows = await session.execute(
+    result = await session.execute(
         select(Monitor.current_status, func.count(Monitor.id))
         .where(Monitor.organization_id == organization_id)
         .group_by(Monitor.current_status)
     )
 
-    status_counts = {"up": 0, "down": 0, "pending": 0, "paused": 0, "maintenance": 0}
+    status_counts: dict[str, int] = {"up": 0, "down": 0, "pending": 0, "paused": 0, "maintenance": 0}
     total = 0
-    for status_key, count in rows:
-        key = status_key.lower()
+    for row in result:
+        key = str(row[0]).lower()
+        count = int(row[1])
         if key in status_counts:
             status_counts[key] = count
         total += count
 
-    last_refreshed = await session.scalar(
+    last_refreshed: datetime | None = await session.scalar(
         select(func.max(Monitor.last_checked_at)).where(
             Monitor.organization_id == organization_id
         )
