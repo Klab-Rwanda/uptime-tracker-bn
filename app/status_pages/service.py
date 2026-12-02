@@ -15,6 +15,7 @@ from app.maintenance.models import MaintenanceWindow
 from app.maintenance.service import as_utc, windows_overlapping
 from app.models.incident import Incident
 from app.models.monitor import Monitor
+from app.organizations.models import Organization
 from app.organizations.service import _get_org_membership
 from app.services.incident_logic import IncidentStatus
 from app.services.status_logic import (
@@ -378,7 +379,11 @@ async def get_public_page(session: AsyncSession, slug: str) -> PublicStatusPage:
     slug = slug.lower()
     if not STORED_SLUG_RE.fullmatch(slug):
         raise page_not_found()
-    page = await session.scalar(select(StatusPage).where(StatusPage.slug == slug))
+    page = await session.scalar(
+        select(StatusPage)
+        .join(Organization, Organization.id == StatusPage.organization_id)
+        .where(StatusPage.slug == slug, Organization.suspended_at.is_(None))
+    )
     if page is None:
         raise page_not_found()
 

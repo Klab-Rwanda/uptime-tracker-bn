@@ -7,12 +7,14 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.checks.push import late_push_result, push_deadline
 from app.checks.result import CheckResult
 from app.incidents.alerts import ensure_incident_alerts
 from app.incidents.history import SqlCheckHistory
 from app.incidents.service import Evaluation, evaluate_monitor
 from app.models.heartbeat import Heartbeat
 from app.models.monitor import Monitor
+from app.organizations.models import Organization
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
@@ -34,12 +36,39 @@ async def run_monitor(
     *,
     check: CheckRunner = run_with_retry,
     alerts: DeliveryStore | None = None,
+    now: datetime | None = None,
+) -> Heartbeat | None:
+    """Check one monitor, store the heartbeat, open/resolve its incident, and
+    queue the alerts for it (when `alerts` is given).
+
+    A push monitor isn't checked: it is only "down" once its push is late. If
+    it isn't late yet, nothing is stored and it is looked at again at the
+    deadline (returns None).
+    """
+    if monitor.monitor_type == "push":
+        now = now or datetime.now(UTC)
+        late = late_push_result(monitor, now)
+        if late is None:
+            monitor.next_check_at = push_deadline(monitor)
+            await session.commit()
+            return None
+        return await record_result(session, monitor, late, alerts=alerts)
+    return await record_result(session, monitor, await check(monitor), alerts=alerts)
+
+
+async def record_result(
+    session: AsyncSession,
+    monitor: Monitor,
+    result: CheckResult,
+    *,
+    alerts: DeliveryStore | None = None,
 ) -> Heartbeat:
-    monitor_id = monitor.id
+    """Store a result and act on it: status, live update, incident, alerts.
+    Used by the worker and by push monitors' /v1/push endpoint alike."""
+    monitor_id = monitor.id  # read before commits expire the object
     organization_id = monitor.organization_id
     previous_status = monitor.current_status
     monitor_name = monitor.name
-    result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
     await publish_event(
         organization_id,
@@ -81,9 +110,11 @@ async def _due_monitor_ids(
     async with session_factory() as session:
         result = await session.scalars(
             select(Monitor.id)
+            .join(Organization, Organization.id == Monitor.organization_id)
             .where(
+                Organization.suspended_at.is_(None),
                 Monitor.is_active.is_(True),
-                Monitor.monitor_type.in_(["http", "https", "tcp", "dns"]),
+                Monitor.monitor_type.in_(["http", "https", "tcp", "dns", "push"]),
                 Monitor.next_check_at <= now,
             )
             .order_by(Monitor.next_check_at)
@@ -100,7 +131,8 @@ async def run_due_monitors(
     concurrency: int = DEFAULT_CONCURRENCY,
     now: datetime | None = None,
 ) -> int:
-    monitor_ids = await _due_monitor_ids(session_factory, now or datetime.now(UTC))
+    now = now or datetime.now(UTC)
+    monitor_ids = await _due_monitor_ids(session_factory, now)
     semaphore = asyncio.Semaphore(concurrency)
 
     async def run_one(monitor_id: UUID) -> bool:
@@ -109,7 +141,7 @@ async def run_due_monitors(
             if monitor is None or not monitor.is_active:
                 return False
             try:
-                await run_monitor(session, monitor, check=check, alerts=alerts)
+                await run_monitor(session, monitor, check=check, alerts=alerts, now=now)
             except Exception:
                 await session.rollback()
                 logger.exception("Failed to run monitor", extra={"monitor_id": str(monitor_id)})
