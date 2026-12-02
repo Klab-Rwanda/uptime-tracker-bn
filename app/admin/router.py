@@ -5,11 +5,11 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, BaseModel
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.admin import service
+from app.admin import charts, service
 from app.admin.dependencies import PlatformAdmin
 from app.admin.schemas import (
     ActionListEnvelope,
@@ -53,6 +53,33 @@ async def health(_: PlatformAdmin, session: DatabaseSession, redis: RedisClient)
     """Is the platform working: database, Redis, and are checks running?"""
     return HealthEnvelope(data=await service.system_health(session, redis))
 
+
+
+class ChecksChartEnvelope(BaseModel):
+    data: charts.ChecksChart
+
+
+class IncidentsChartEnvelope(BaseModel):
+    data: charts.IncidentsChart
+
+
+@router.get("/charts/checks", response_model=ChecksChartEnvelope)
+async def checks_chart(
+    _: PlatformAdmin, session: DatabaseSession, period: charts.ChecksPeriod = charts.ChecksPeriod.DAY
+) -> ChecksChartEnvelope:
+    """Checks and failed checks per hour, every client together. A drop to zero
+    means the workers stopped."""
+    return ChecksChartEnvelope(data=await charts.checks_chart(session, period))
+
+
+@router.get("/charts/incidents", response_model=IncidentsChartEnvelope)
+async def incidents_chart(
+    _: PlatformAdmin,
+    session: DatabaseSession,
+    period: charts.IncidentsPeriod = charts.IncidentsPeriod.MONTH,
+) -> IncidentsChartEnvelope:
+    """Incidents opened and resolved per day, every client together."""
+    return IncidentsChartEnvelope(data=await charts.incidents_chart(session, period))
 
 # --- organizations (clients) ------------------------------------------------------------
 
