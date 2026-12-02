@@ -56,6 +56,8 @@ class Monitor(Base):
     regions: Mapped[str | None] = mapped_column(Text, nullable=True)
     notification_channel_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    push_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     current_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
 

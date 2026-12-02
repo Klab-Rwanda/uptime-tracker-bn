@@ -59,7 +59,6 @@ def build_check(monitor: Monitor) -> BaseCheck:
             timeout_seconds=monitor.timeout_seconds,
         )
 
-    
     raise ValueError(f"Unsupported monitor type: {t!r}")
 
 

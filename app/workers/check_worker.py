@@ -23,8 +23,7 @@ logger = logging.getLogger(__name__)
 
 CheckRunner = Callable[[Monitor], Awaitable[CheckResult]]
 
-# Monitors checked at the same time. Retries wait between attempts, so checking
-# one by one would let a single failing site delay every other monitor.
+
 DEFAULT_CONCURRENCY = 10
 BATCH_SIZE = 200
 
@@ -36,12 +35,10 @@ async def run_monitor(
     check: CheckRunner = run_with_retry,
     alerts: DeliveryStore | None = None,
 ) -> Heartbeat:
-    """Check one monitor, store the heartbeat, open/resolve its incident, and
-    queue the alerts for it (when `alerts` is given)."""
-    monitor_id = monitor.id  # read before commits expire the object
+    monitor_id = monitor.id
     organization_id = monitor.organization_id
-    monitor_name = monitor.name
     previous_status = monitor.current_status
+    monitor_name = monitor.name
     result = await check(monitor)
     heartbeat = await save_heartbeat(session, monitor, result)
     await publish_event(
@@ -61,7 +58,6 @@ async def run_monitor(
         if alerts is not None:
             await ensure_incident_alerts(session, alerts, evaluation)
     except Exception:
-        # The heartbeat is already saved; the next check evaluates (and queues) again
         await session.rollback()
         logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
     else:
@@ -70,7 +66,6 @@ async def run_monitor(
 
 
 async def publish_incident_change(evaluation: Evaluation, monitor_name: str) -> None:
-    """Tell browsers when this check opened or resolved an incident."""
     incident = evaluation.incident
     if incident is None or evaluation.action not in (IncidentAction.OPEN, IncidentAction.RESOLVE):
         return
@@ -105,11 +100,6 @@ async def run_due_monitors(
     concurrency: int = DEFAULT_CONCURRENCY,
     now: datetime | None = None,
 ) -> int:
-    """Check every due monitor. Returns how many were checked successfully.
-
-    Each monitor gets its own session, so one failure (a crash, a database
-    error) can't leave a shared session broken for the rest of the batch.
-    """
     monitor_ids = await _due_monitor_ids(session_factory, now or datetime.now(UTC))
     semaphore = asyncio.Semaphore(concurrency)
 
@@ -117,10 +107,9 @@ async def run_due_monitors(
         async with semaphore, session_factory() as session:
             monitor = await session.get(Monitor, monitor_id)
             if monitor is None or not monitor.is_active:
-                return False  # deleted or paused since the batch was selected
+                return False
             try:
                 await run_monitor(session, monitor, check=check, alerts=alerts)
-            # Isolate every monitor: whatever goes wrong, the others still run
             except Exception:
                 await session.rollback()
                 logger.exception("Failed to run monitor", extra={"monitor_id": str(monitor_id)})
