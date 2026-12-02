@@ -57,6 +57,8 @@ class Monitor(Base):
     notification_channel_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     push_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    # Push monitors: when the job last reported (late pushes are "down")
+    last_push_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     current_status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")

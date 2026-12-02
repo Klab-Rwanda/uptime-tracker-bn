@@ -48,6 +48,7 @@ class OrganizationResponse(BaseModel):
     name: str
     slug: str | None = None
     role: str
+    suspended: bool = False
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
