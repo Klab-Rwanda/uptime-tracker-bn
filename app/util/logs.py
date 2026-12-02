@@ -71,6 +71,15 @@ def setup_logging() -> None:
     access.propagate = False
 
 
+def _loggable_path(request: Request) -> str:
+    """The URL path, except for routes whose path holds a secret (a push
+    monitor's token): those are logged as the route template instead."""
+    template = getattr(request.scope.get("route"), "path", None)
+    if template and "{token}" in template:
+        return str(template)
+    return request.url.path
+
+
 class RequestLogMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         incoming = request.headers.get("x-request-id", "")
@@ -85,7 +94,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
             duration = round((time.perf_counter() - start) * 1000, 1)
             logger.error(
                 "request failed",
-                extra={"method": request.method, "path": request.url.path,
+                extra={"method": request.method, "path": _loggable_path(request),
                        "status": 500, "duration_ms": duration},
             )
             raise
@@ -93,7 +102,7 @@ class RequestLogMiddleware(BaseHTTPMiddleware):
         duration = round((time.perf_counter() - start) * 1000, 1)
         logger.info(
             "request completed",
-            extra={"method": request.method, "path": request.url.path,
+            extra={"method": request.method, "path": _loggable_path(request),
                    "status": response.status_code, "duration_ms": duration},
         )
         response.headers["X-Request-ID"] = request_id

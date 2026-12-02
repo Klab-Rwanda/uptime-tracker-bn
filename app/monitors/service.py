@@ -20,6 +20,7 @@ from app.monitors.schemas import (
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
+from app.push.service import push_path
 from app.services.status import build_check
 
 WRITE_ROLES = ("owner", "admin", "editor")
@@ -60,6 +61,7 @@ def to_monitor_response(monitor: Monitor) -> MonitorResponse:
         notification_channel_ids=channels,
         is_active=monitor.is_active,
         push_token=monitor.push_token,
+        push_path=push_path(monitor.push_token) if monitor.push_token else None,
         created_at=monitor.created_at,
         updated_at=monitor.updated_at,
     )
