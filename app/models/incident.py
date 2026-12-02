@@ -61,11 +61,17 @@ class Incident(Base):
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
     )
-    # Must be a monitor of the same organization: the incident service checks this
-    monitor_id: Mapped[UUID] = mapped_column(
+    # Must be a monitor of the same organization. Nullable for SDK-detected
+    # incidents that are attributed to a project but have no external monitor.
+    monitor_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("monitors.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     status: Mapped[str] = mapped_column(
