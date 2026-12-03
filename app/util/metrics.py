@@ -34,67 +34,38 @@ LATENCY = Histogram(
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 )
 
-# --- the monitoring engine ---------------------------------------------------------
-
-CHECKS = Counter(
+MONITOR_CHECKS = Counter(
     "monitor_checks_total",
-    "Stored check results",
-    ["type", "result"],  # result: up, down, pending
-)
-CHECK_DURATION = Histogram(
-    "monitor_check_duration_seconds",
-    "How long one check took, retries included",
-    ["type"],
-    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
-)
-PUSHES = Counter(
-    "push_heartbeats_total",
-    "Heartbeats received from push monitors' jobs",
-    ["result"],
-)
-INCIDENTS = Counter(
-    "incidents_total",
-    "Incidents opened or resolved",
-    ["event"],  # opened, resolved
-)
-SCHEDULER_LAST_RUN = Gauge(
-    "scheduler_last_run_timestamp_seconds",
-    "When the scheduler last finished a round (time() minus this = how long ago)",
-)
-SCHEDULER_RUN_DURATION = Histogram(
-    "scheduler_run_duration_seconds",
-    "How long one scheduler round took",
-    buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
+    "Total monitor checks run",
+    ["monitor_type", "status"],
 )
 
-# --- alert delivery ---------------------------------------------------------------------
-
-DELIVERIES = Counter(
-    "alert_deliveries_total",
-    "Alert delivery attempts and how they ended",
-    ["channel", "outcome"],  # outcome: sent, retry_scheduled, failed
+MONITOR_RESPONSE_TIME = Histogram(
+    "monitor_response_time_ms",
+    "Monitor check response time in milliseconds",
+    ["monitor_type"],
+    buckets=(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
 )
-DELIVERY_LAST_RUN = Gauge(
-    "delivery_worker_last_run_timestamp_seconds",
-    "When the alert delivery worker last finished a round",
+
+MONITOR_STATUS = Gauge(
+    "monitor_status",
+    "Current monitor status (1=up, 0=down)",
+    ["monitor_id", "monitor_name", "monitor_type"],
 )
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        # Don't count the metrics endpoint scraping itself
         if request.url.path == "/metrics":
             return await call_next(request)
 
         start = time.perf_counter()
-        status = 500  # used if the request crashes before a response exists
+        status = 500
         try:
             response = await call_next(request)
             status = response.status_code
             return response
         finally:
-            # Use the route TEMPLATE ("/v1/monitors/{monitor_id}"), not the real URL,
-            # otherwise every ID creates a new label value.
             route = request.scope.get("route")
             path = getattr(route, "path", "unmatched")
             elapsed = time.perf_counter() - start

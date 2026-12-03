@@ -1,6 +1,7 @@
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
+import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -35,11 +36,18 @@ from app.websocket.events import forward_events
 from app.websocket.router import router as ws_router
 from app.workers.in_process import workers_in_background
 
+_settings = get_settings()
+if _settings.sentry_dsn:
+    sentry_sdk.init(
+        dsn=_settings.sentry_dsn,
+        environment=_settings.sentry_environment,
+        traces_sample_rate=0.2,
+    )
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     async with AsyncExitStack() as stack:
-        # Live updates: deliver events from any process to connected browsers
         await stack.enter_async_context(
             workers_in_background({"live-updates": forward_events}, announce=False)
         )
@@ -48,7 +56,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         try:
             yield
         finally:
-            await stack.aclose()  # stop the workers before closing what they use
+            await stack.aclose()
             await dispose_engine()
             await close_redis_client()
 
@@ -57,7 +65,6 @@ app = FastAPI(title="PulseMonitor API", version="0.1.0", lifespan=lifespan)
 register_logging(app)
 register_metrics(app)
 register_error_handlers(app)
-# Last, so it wraps the other middleware: 401/404/422 answers carry the CORS headers too
 register_cors(app)
 app.include_router(auth_router)
 app.include_router(organizations_router)
@@ -81,8 +88,6 @@ app.include_router(checks_router)
 app.include_router(push_router)
 
 
-# Restored: a merge dropped this handler, which turned every APIError (401, 403,
-# 404, 409, 422 ...) into a 500. tests/test_app_errors.py now guards it.
 @app.exception_handler(APIError)
 async def handle_api_error(_: Request, error: APIError) -> JSONResponse:
     return JSONResponse(

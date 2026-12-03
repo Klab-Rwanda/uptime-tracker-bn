@@ -19,7 +19,7 @@ from app.organizations.models import Organization
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
-from app.util.metrics import CHECK_DURATION, CHECKS, INCIDENTS
+from app.util.metrics import MONITOR_CHECKS, MONITOR_RESPONSE_TIME, MONITOR_STATUS
 from app.websocket.events import incident_event_data, publish_event
 from app.workers.heartbeat import save_heartbeat
 
