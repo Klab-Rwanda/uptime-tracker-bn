@@ -1,3 +1,12 @@
+"""Prometheus metrics: every metric the app exposes is defined here, so the
+Grafana dashboard (monitoring/grafana) and the code always agree on names.
+
+The API serves them at /metrics (protected by METRICS_TOKEN when it is set).
+A separate worker process serves its own at :WORKER_METRICS_PORT.
+"""
+
+import base64
+import hmac
 import time
 
 from fastapi import FastAPI, Request, Response
@@ -9,6 +18,8 @@ from prometheus_client import (
     generate_latest,
 )
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from app.util.config import get_settings
 
 REQUESTS = Counter(
     "http_requests_total",
@@ -62,7 +73,27 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             LATENCY.labels(request.method, path).observe(elapsed)
 
 
-async def metrics_endpoint() -> Response:
+def _token_matches(header: str, token: str) -> bool:
+    """Accept "Bearer <token>" or Basic auth with the token as the password
+    (any user name), since tools like Grafana Cloud send one or the other."""
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() == "bearer":
+        given = value.strip()
+    elif scheme.lower() == "basic":
+        try:
+            given = base64.b64decode(value.strip(), validate=True).decode().partition(":")[2]
+        except ValueError:
+            return False
+    else:
+        return False
+    return hmac.compare_digest(given.encode(), token.encode())
+
+
+async def metrics_endpoint(request: Request) -> Response:
+    token = get_settings().metrics_token.get_secret_value()
+    if token and not _token_matches(request.headers.get("authorization", ""), token):
+        # Route names and traffic numbers are not for everyone to read
+        return Response(status_code=401, headers={"WWW-Authenticate": 'Bearer realm="metrics"'})
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

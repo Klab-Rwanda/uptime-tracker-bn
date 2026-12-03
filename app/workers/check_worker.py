@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from uuid import UUID
@@ -54,7 +55,10 @@ async def run_monitor(
             await session.commit()
             return None
         return await record_result(session, monitor, late, alerts=alerts)
-    return await record_result(session, monitor, await check(monitor), alerts=alerts)
+    started = time.perf_counter()
+    result = await check(monitor)
+    CHECK_DURATION.labels(monitor.monitor_type).observe(time.perf_counter() - started)
+    return await record_result(session, monitor, result, alerts=alerts)
 
 
 async def record_result(
@@ -71,14 +75,7 @@ async def record_result(
     previous_status = monitor.current_status
     monitor_name = monitor.name
     heartbeat = await save_heartbeat(session, monitor, result)
-    MONITOR_CHECKS.labels(monitor_type=monitor.monitor_type, status=result.status).inc()
-    if result.response_time_ms is not None:
-        MONITOR_RESPONSE_TIME.labels(monitor_type=monitor.monitor_type).observe(result.response_time_ms)
-    MONITOR_STATUS.labels(
-        monitor_id=str(monitor_id),
-        monitor_name=monitor_name,
-        monitor_type=monitor.monitor_type,
-    ).set(1 if monitor.current_status == "up" else 0)
+    CHECKS.labels(monitor.monitor_type, heartbeat.status).inc()
     await publish_event(
         organization_id,
         "monitor.checked",
@@ -99,6 +96,10 @@ async def record_result(
         await session.rollback()
         logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
     else:
+        if evaluation.action is IncidentAction.OPEN:
+            INCIDENTS.labels("opened").inc()
+        elif evaluation.action is IncidentAction.RESOLVE:
+            INCIDENTS.labels("resolved").inc()
         await publish_incident_change(evaluation, monitor_name)
     return heartbeat
 

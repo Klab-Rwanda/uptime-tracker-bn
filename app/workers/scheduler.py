@@ -69,6 +69,7 @@ async def run_scheduler() -> None:
     alerts = SqlDeliveryStore(engine)
 
     while True:
+        started = time.perf_counter()
         try:
             async with _scheduler_lock() as acquired:
                 if acquired:

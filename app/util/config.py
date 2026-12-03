@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     invitation_ttl_hours: int = 48
     cors_origins: str = ""
     run_workers_in_api: bool = False
+    # /metrics needs "Authorization: Bearer <token>" (or Basic, token as password)
+    # when set. Set it wherever the API is public.
+    metrics_token: SecretStr = SecretStr("")
+    # A separate worker process (python -m app.workers) serves its metrics here
+    worker_metrics_port: int | None = None
 
     webhook_allow_private_targets: bool = False
     monitor_allow_private_targets: bool = False
