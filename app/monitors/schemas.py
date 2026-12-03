@@ -6,30 +6,50 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+MonitorType = Literal["http", "https", "tcp", "dns", "push"]
 
-class MonitorCreate(BaseModel):
-    organization_id: UUID
-    project_id: UUID | None = None
-    name: str = Field(min_length=1, max_length=255)
-    type: Literal["http", "https", "tcp", "dns", "push"]
-    target: str = Field(default="", min_length=0)
-    method: str | None = Field(default="GET", max_length=10)
+
+def check_target(monitor_type: str, target: str) -> str:
+    """The target for this type of monitor, or ValueError. Shared by typed-in
+    targets and the ones derived from a project's URL."""
+    target = target.strip()
+    if not target:
+        raise ValueError("Target is required")
+    if monitor_type in ("http", "https"):
+        parsed = urlsplit(target)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError("Target must be a valid HTTP or HTTPS URL")
+        if not parsed.netloc:
+            raise ValueError("Target URL must include a host")
+    elif monitor_type == "tcp":
+        if ":" not in target:
+            raise ValueError("TCP target must be formatted as host:port")
+        host, port_str = target.rsplit(":", 1)
+        if not host.strip().strip("[]"):
+            raise ValueError("TCP target must include a valid host")
+        try:
+            port = int(port_str)
+            if not (1 <= port <= 65535):
+                raise ValueError
+        except ValueError:
+            raise ValueError("TCP target port must be between 1 and 65535") from None
+    elif monitor_type == "dns" and ("://" in target or "/" in target):
+        raise ValueError("DNS target must be a valid hostname or domain")
+    return target
+
+
+class MonitorSettings(BaseModel):
+    """How a monitor is checked: shared by single and batch creation."""
+
     interval_seconds: int = Field(default=60, ge=10, le=86400)
     timeout_seconds: int = Field(default=10, ge=1, le=120)
     retries: int = Field(default=2, ge=0, le=10)
     retry_interval_seconds: int = Field(default=30, ge=5, le=3600)
+    method: str | None = Field(default="GET", max_length=10)
     accepted_status_codes: list[int] | None = None
     expected_keyword: str | None = None
     regions: list[str] | None = None
     notification_channel_ids: list[str] | None = None
-
-    @field_validator("name")
-    @classmethod
-    def normalize_name(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not cleaned:
-            raise ValueError("Monitor name cannot be blank")
-        return cleaned
 
     @field_validator("method")
     @classmethod
@@ -41,40 +61,80 @@ class MonitorCreate(BaseModel):
             raise ValueError("Invalid HTTP method")
         return cleaned
 
+
+class MonitorCreate(MonitorSettings):
+    """One monitor. It must belong to a project of the organization, and the
+    project must have a URL. Leave `target` out to derive it from that URL
+    (host:port for tcp, so give `port`); push monitors get a token instead."""
+
+    organization_id: UUID
+    project_id: UUID
+    name: str = Field(min_length=1, max_length=255)
+    type: MonitorType
+    target: str = Field(default="", max_length=2048)
+    port: int | None = Field(default=None, ge=1, le=65535)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Monitor name cannot be blank")
+        return cleaned
+
     @model_validator(mode="after")
     def validate_target(self) -> "MonitorCreate":
-        target = self.target.strip()
-        monitor_type = self.type.lower()
-
-        if monitor_type == "push":
+        if self.type == "push":
             self.target = secrets.token_urlsafe(32)
             return self
-
-        if not target:
-            raise ValueError("Target is required")
-
-        if monitor_type in ("http", "https"):
-            parsed = urlsplit(target)
-            if parsed.scheme not in ("http", "https"):
-                raise ValueError("Target must be a valid HTTP or HTTPS URL")
-            if not parsed.netloc:
-                raise ValueError("Target URL must include a host")
-        elif monitor_type == "tcp":
-            if ":" not in target:
-                raise ValueError("TCP target must be formatted as host:port")
-            host, port_str = target.rsplit(":", 1)
-            if not host.strip():
-                raise ValueError("TCP target must include a valid host")
-            try:
-                port = int(port_str)
-                if not (1 <= port <= 65535):
-                    raise ValueError
-            except ValueError:
-                raise ValueError("TCP target port must be between 1 and 65535")
-        elif monitor_type == "dns" and ("://" in target or "/" in target or not target):
-            raise ValueError("DNS target must be a valid hostname or domain")
-
+        if self.target.strip():  # typed in: check it now; else derived later
+            self.target = check_target(self.type, self.target)
         return self
+
+
+class MonitorBatchItem(MonitorSettings):
+    """One monitor of a batch. Its target always comes from the project URL.
+    "sdk" is the same as "push": the app reports heartbeats itself."""
+
+    type: Literal["http", "https", "tcp", "dns", "push", "sdk"]
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    port: int | None = Field(default=None, ge=1, le=65535)
+
+    @field_validator("type")
+    @classmethod
+    def sdk_is_push(cls, value: str) -> str:
+        return "push" if value == "sdk" else value
+
+    @model_validator(mode="after")
+    def tcp_needs_a_port(self) -> "MonitorBatchItem":
+        if self.type == "tcp" and self.port is None:
+            raise ValueError("A tcp monitor needs a port")
+        if self.type != "tcp" and self.port is not None:
+            raise ValueError("Only tcp monitors take a port")
+        return self
+
+
+class MonitorBatchCreate(BaseModel):
+    """Several monitors for one project, created together or not at all."""
+
+    organization_id: UUID
+    project_id: UUID
+    monitors: list[MonitorBatchItem] = Field(min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def no_duplicates(self) -> "MonitorBatchCreate":
+        seen: set[tuple[str, int | None]] = set()
+        for item in self.monitors:
+            key = (item.type, item.port)
+            if key in seen:
+                what = f"tcp port {item.port}" if item.type == "tcp" else item.type
+                raise ValueError(f"The batch asks for {what} twice")
+            seen.add(key)
+        return self
+
+
+class MonitorBatchEnvelope(BaseModel):
+    data: list["MonitorResponse"]
 
 
 class MonitorUpdate(BaseModel):
@@ -185,3 +245,6 @@ class StatusValuesResponse(BaseModel):
 
 class StatusValuesEnvelope(BaseModel):
     data: StatusValuesResponse
+
+
+MonitorBatchEnvelope.model_rebuild()  # MonitorResponse is defined above it only now

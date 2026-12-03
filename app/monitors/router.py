@@ -8,6 +8,8 @@ from app.auth.dependencies import AuthenticatedUser, scoped
 from app.models.monitor import Monitor
 from app.monitors import service
 from app.monitors.schemas import (
+    MonitorBatchCreate,
+    MonitorBatchEnvelope,
     MonitorCreate,
     MonitorEnvelope,
     MonitorListEnvelope,
@@ -90,6 +92,26 @@ async def create_monitor(
     )
     await _announce(monitor, "created")
     return MonitorEnvelope(data=service.to_monitor_response(monitor))
+
+
+@router.post(
+    "/batch",
+    response_model=MonitorBatchEnvelope,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_monitors_batch(
+    request: MonitorBatchCreate,
+    current: MonitorsWrite,
+    session: DatabaseSession,
+) -> MonitorBatchEnvelope:
+    """Create one monitor per selected type for a project, in one transaction:
+    if any of them is invalid, none is created. Targets come from the project's
+    URL (host:port for tcp). "push"/"sdk" monitors return their push_token and
+    push_path; the app calls that path to report heartbeats."""
+    monitors = await service.create_monitors_batch(session, data=request, current=current)
+    for monitor in monitors:
+        await _announce(monitor, "created")
+    return MonitorBatchEnvelope(data=[service.to_monitor_response(m) for m in monitors])
 
 
 @router.get("", response_model=MonitorListEnvelope)

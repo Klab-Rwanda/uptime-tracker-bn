@@ -28,6 +28,7 @@ def _project_response(project: Project) -> ProjectResponse:
         id=project.id,
         organization_id=project.organization_id,
         name=project.name,
+        url=project.url,
         created_at=project.created_at,
         updated_at=project.updated_at,
     )
@@ -47,6 +48,7 @@ async def create_project(
         session,
         organization_id=request.organization_id,
         name=request.name,
+        url=request.url,
         current=current,
     )
     return ProjectEnvelope(data=_project_response(project))
@@ -93,6 +95,8 @@ async def update_project(
         session,
         project_id=project_id,
         name=request.name,
+        url=request.url,
+        url_sent="url" in request.model_fields_set,
         current=current,
     )
     return ProjectEnvelope(data=_project_response(project))
