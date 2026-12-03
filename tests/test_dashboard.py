@@ -11,6 +11,7 @@ from app.main import app
 from app.util.config import get_settings
 from app.util.database import Base, get_db_session
 from app.util.redis import get_redis_client
+from tests.helpers.projects import default_project
 
 pytestmark = pytest.mark.asyncio
 sent_emails: list[tuple[str, str, dict[str, str]]] = []
@@ -109,14 +110,14 @@ async def test_dashboard_summary_aggregation(client: AsyncClient) -> None:
     # Create two projects
     p1 = await client.post(
         "/v1/projects",
-        json={"organization_id": org_id, "name": "Frontend Web"},
+        json={"organization_id": org_id, "name": "Frontend Web", "url": "https://landing.example.com"},
         headers=bearer(owner_tokens),
     )
     p1_id = p1.json()["data"]["id"]
 
     p2 = await client.post(
         "/v1/projects",
-        json={"organization_id": org_id, "name": "Backend APIs"},
+        json={"organization_id": org_id, "name": "Backend APIs", "url": "https://auth.example.com"},
         headers=bearer(owner_tokens),
     )
     p2_id = p2.json()["data"]["id"]
@@ -194,12 +195,12 @@ async def test_monitor_stats(client: AsyncClient) -> None:
 
     await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "M1", "type": "http", "target": "https://a.example.com"},
+        json={"organization_id": org_id, "name": "M1", "type": "http", "target": "https://a.example.com", "project_id": await default_project(client, org_id, bearer(owner_tokens))},
         headers=bearer(owner_tokens),
     )
     m2 = await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "M2", "type": "tcp", "target": "b.example.com:80"},
+        json={"organization_id": org_id, "name": "M2", "type": "tcp", "target": "b.example.com:80", "project_id": await default_project(client, org_id, bearer(owner_tokens))},
         headers=bearer(owner_tokens),
     )
     await client.post(f"/v1/monitors/{m2.json()['data']['id']}/pause", headers=bearer(owner_tokens))
@@ -233,7 +234,7 @@ async def test_consolidated_dashboard(client: AsyncClient) -> None:
 
     await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "API", "type": "http", "target": "https://api.example.com"},
+        json={"organization_id": org_id, "name": "API", "type": "http", "target": "https://api.example.com", "project_id": await default_project(client, org_id, bearer(owner_tokens))},
         headers=bearer(owner_tokens),
     )
 

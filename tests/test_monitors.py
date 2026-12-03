@@ -142,7 +142,7 @@ async def setup_org_and_members(client: AsyncClient):
     # Create a project
     proj_resp = await client.post(
         "/v1/projects",
-        json={"organization_id": org_id, "name": "Main Platform"},
+        json={"organization_id": org_id, "name": "Main Platform", "url": "https://api.customer.com"},
         headers=bearer(owner_tokens),
     )
     assert proj_resp.status_code == 201
@@ -227,6 +227,7 @@ async def test_create_and_get_monitor_types(client: AsyncClient) -> None:
     # 3. DNS monitor
     dns_payload = {
         "organization_id": data["org_id"],
+        "project_id": data["project_id"],
         "name": "Domain Resolution Check",
         "type": "dns",
         "target": "customer.com",
@@ -259,6 +260,7 @@ async def test_monitor_validation_errors(client: AsyncClient) -> None:
         "/v1/monitors",
         json={
             "organization_id": data["org_id"],
+            "project_id": data["project_id"],
             "name": "Bad URL",
             "type": "http",
             "target": "not-a-valid-url",
@@ -272,6 +274,7 @@ async def test_monitor_validation_errors(client: AsyncClient) -> None:
         "/v1/monitors",
         json={
             "organization_id": data["org_id"],
+            "project_id": data["project_id"],
             "name": "Bad TCP",
             "type": "tcp",
             "target": "hostname_without_port",
@@ -285,6 +288,7 @@ async def test_monitor_validation_errors(client: AsyncClient) -> None:
         "/v1/monitors",
         json={
             "organization_id": data["org_id"],
+            "project_id": data["project_id"],
             "name": "Too fast",
             "type": "http",
             "target": "https://api.example.com",
@@ -303,6 +307,7 @@ async def test_monitor_rbac_and_tenant_isolation(client: AsyncClient) -> None:
         "/v1/monitors",
         json={
             "organization_id": data["org_id"],
+            "project_id": data["project_id"],
             "name": "Viewer Try",
             "type": "http",
             "target": "https://api.example.com",
@@ -394,6 +399,7 @@ async def test_pause_resume_and_filtering(client: AsyncClient) -> None:
         "/v1/monitors",
         json={
             "organization_id": data["org_id"],
+            "project_id": data["project_id"],
             "name": "Monitor Two",
             "type": "tcp",
             "target": "two.example.com:80",

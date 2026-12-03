@@ -33,6 +33,7 @@ from app.util.database import get_db_session
 from app.util.redis import get_redis_client
 from app.workers.check_worker import run_due_monitors
 from tests.conftest import dispose_test_engine, make_test_engine
+from tests.helpers.projects import default_project
 from tests.test_status_pages_api import FakeRedis, bearer, create_account, sent_emails
 
 CIPHER = ChannelCipher([Fernet.generate_key().decode()])
@@ -145,6 +146,7 @@ async def test_an_outage_from_start_to_finish(env):
         "/v1/monitors",
         json={
             "organization_id": org_id,
+            "project_id": await default_project(client, org_id, headers),
             "name": "Customer API",
             "type": "http",
             "target": "https://api.acme.com/health",

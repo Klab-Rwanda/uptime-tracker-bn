@@ -2,8 +2,10 @@ import asyncio
 import json
 import secrets
 from datetime import UTC, datetime
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,15 +13,18 @@ from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.models.monitor import Monitor
 from app.monitors.schemas import (
+    MonitorBatchCreate,
     MonitorCreate,
     MonitorResponse,
     MonitorStatsResponse,
     MonitorTestResponse,
     MonitorUpdate,
+    check_target,
 )
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
+from app.projects.schemas import clean_site_url
 from app.push.service import push_path
 from app.services.status import build_check
 
@@ -67,33 +72,68 @@ def to_monitor_response(monitor: Monitor) -> MonitorResponse:
     )
 
 
-async def create_monitor(
-    session: AsyncSession,
-    *,
-    data: MonitorCreate,
-    current: AuthenticatedUser,
-) -> Monitor:
+def derive_target(monitor_type: str, project_url: str, port: int | None) -> str:
+    """The target a monitor gets from its project's URL."""
+    parts = urlsplit(project_url)
+    host = parts.hostname or ""
+    if monitor_type in ("http", "https"):
+        # The project's own scheme: an http:// site isn't checked over https
+        return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, ""))
+    if monitor_type == "dns":
+        return host
+    if monitor_type == "tcp":
+        if port is None:
+            raise APIError(422, "validation_error", "A tcp monitor needs a port")
+        return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    return ""  # push: the job calls us, there is nothing to reach
+
+
+async def _project_with_url(
+    session: AsyncSession, organization_id: UUID, project_id: UUID
+) -> Project:
+    """The project, if it belongs to the organization and has a usable URL."""
+    project = await session.get(Project, project_id)
+    if project is None or project.organization_id != organization_id:
+        raise APIError(
+            404, "project_not_found", "The specified project does not exist in this organization"
+        )
+    try:
+        url = clean_site_url(project.url)
+    except ValueError:
+        url = None
+    if url is None:
+        raise APIError(
+            422,
+            "project_url_required",
+            "Add a valid URL to the project (http or https) before adding monitors",
+        )
+    return project
+
+
+async def _require_writer(
+    session: AsyncSession, organization_id: UUID, current: AuthenticatedUser
+) -> None:
     _, membership = await _get_org_membership(
-        session,
-        organization_id=data.organization_id,
-        user_id=current.user.id,
+        session, organization_id=organization_id, user_id=current.user.id
     )
     if membership.role not in WRITE_ROLES:
-        raise APIError(
-            403,
-            "forbidden",
-            "An editor role or higher is required to create a monitor",
-        )
+        raise APIError(403, "forbidden", "An editor role or higher is required to create a monitor")
 
-    if data.project_id is not None:
-        project = await session.get(Project, data.project_id)
-        if project is None or project.organization_id != data.organization_id:
-            raise APIError(
-                404,
-                "project_not_found",
-                "The specified project does not exist in this organization",
-            )
 
+async def _build_monitor(
+    session: AsyncSession, data: MonitorCreate, project: Project, now: datetime
+) -> Monitor:
+    """A new monitor from validated data (not added to the session yet)."""
+    target: str = data.target
+    monitor_type: str = data.type
+    if monitor_type != "push" and not target.strip():
+        assert project.url is not None  # checked by _project_with_url
+        if monitor_type in ("http", "https"):
+            monitor_type = urlsplit(project.url).scheme  # the project URL decides
+        try:
+            target = check_target(monitor_type, derive_target(monitor_type, project.url, data.port))
+        except ValueError as exc:
+            raise APIError(422, "validation_error", str(exc)) from None
     # Channels must belong to this organization, or alerts would go to another tenant
     channel_ids = (
         await validate_channel_ids(
@@ -104,15 +144,12 @@ async def create_monitor(
         if data.notification_channel_ids is not None
         else None
     )
-
-    now = datetime.now(UTC)
-    push_token = secrets.token_urlsafe(32) if data.type == "push" else None
-    monitor = Monitor(
+    return Monitor(
         organization_id=data.organization_id,
-        project_id=data.project_id,
+        project_id=project.id,
         name=data.name,
-        monitor_type=data.type,
-        target=data.target,
+        monitor_type=monitor_type,
+        target=target,
         method=data.method,
         timeout_seconds=data.timeout_seconds,
         retry_count=data.retries,
@@ -125,18 +162,78 @@ async def create_monitor(
         ),
         keyword=data.expected_keyword,
         regions=json.dumps(data.regions) if data.regions is not None else None,
-        notification_channel_ids=(
-            json.dumps(channel_ids) if channel_ids is not None else None
-        ),
-        push_token=push_token,
+        notification_channel_ids=json.dumps(channel_ids) if channel_ids is not None else None,
+        push_token=secrets.token_urlsafe(32) if data.type == "push" else None,
         is_active=True,
         current_status="pending",
         next_check_at=now,
     )
+
+
+async def create_monitor(
+    session: AsyncSession,
+    *,
+    data: MonitorCreate,
+    current: AuthenticatedUser,
+) -> Monitor:
+    await _require_writer(session, data.organization_id, current)
+    project = await _project_with_url(session, data.organization_id, data.project_id)
+    monitor = await _build_monitor(session, data, project, datetime.now(UTC))
     session.add(monitor)
     await session.commit()
     await session.refresh(monitor)
     return monitor
+
+
+BATCH_LABELS = {"http": "HTTP", "https": "HTTPS", "dns": "DNS", "push": "Heartbeat"}
+
+
+async def create_monitors_batch(
+    session: AsyncSession,
+    *,
+    data: MonitorBatchCreate,
+    current: AuthenticatedUser,
+) -> list[Monitor]:
+    """One monitor per item, all in one transaction: if any is invalid, none
+    is created."""
+    await _require_writer(session, data.organization_id, current)
+    project = await _project_with_url(session, data.organization_id, data.project_id)
+    now = datetime.now(UTC)
+    monitors: list[Monitor] = []
+    assert project.url is not None  # checked by _project_with_url
+    scheme = urlsplit(project.url).scheme
+    web_items = [item for item in data.monitors if item.type in ("http", "https")]
+    if len(web_items) > 1:
+        raise APIError(422, "validation_error", "Choose either http or https: the project URL decides which")
+    for index, item in enumerate(data.monitors):
+        if item.type in ("http", "https"):
+            item = item.model_copy(update={"type": scheme})  # follow the project URL
+        label = f"TCP {item.port}" if item.type == "tcp" else BATCH_LABELS[item.type]
+        try:
+            single = MonitorCreate(
+                **item.model_dump(exclude={"type", "name", "port"}),
+                organization_id=data.organization_id,
+                project_id=data.project_id,
+                name=item.name or f"{project.name} {label}",
+                type=item.type,
+                port=item.port,
+            )
+        except ValidationError as exc:
+            message = exc.errors()[0]["msg"]
+            raise APIError(422, "validation_error", f"monitors[{index}]: {message}") from None
+        try:
+            monitors.append(await _build_monitor(session, single, project, now))
+        except APIError as exc:
+            raise APIError(exc.status_code, exc.code, f"monitors[{index}]: {exc.message}") from None
+    session.add_all(monitors)
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()  # nothing half-created
+        raise
+    for monitor in monitors:
+        await session.refresh(monitor)
+    return monitors
 
 
 async def list_monitors(
