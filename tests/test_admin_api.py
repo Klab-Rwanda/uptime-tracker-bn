@@ -23,6 +23,7 @@ from app.util.database import get_db_session
 from app.util.redis import get_redis_client
 from app.workers.check_worker import run_due_monitors
 from tests.conftest import dispose_test_engine, make_test_engine
+from tests.helpers.projects import default_project
 from tests.test_status_pages_api import (
     FakeRedis,
     bearer,
@@ -186,7 +187,8 @@ async def test_suspension_locks_a_client_out_completely(world):
 async def test_unsuspending_restarts_push_clocks(world):
     push = await world["client"].post(
         "/v1/monitors",
-        json={"organization_id": world["org_id"], "name": "Backup", "type": "push", "target": "job", "interval_seconds": 3600},
+        json={"organization_id": world["org_id"], "name": "Backup", "type": "push", "target": "job", "interval_seconds": 3600,
+              "project_id": await default_project(world["client"], world["org_id"], bearer(world["owner"]))},
         headers=bearer(world["owner"]),
     )
     await admin(world, "POST", f"/organizations/{world['org_id']}/suspend", {"reason": "Abuse check"})

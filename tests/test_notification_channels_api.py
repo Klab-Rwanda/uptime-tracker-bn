@@ -19,6 +19,7 @@ from app.notification_channels.models import NotificationChannel
 from app.util.config import get_settings
 from app.util.database import Base, get_db_session
 from app.util.redis import get_redis_client
+from tests.helpers.projects import default_project
 from tests.helpers.tenant import assert_tenant_isolated
 
 pytestmark = pytest.mark.asyncio
@@ -361,6 +362,7 @@ async def test_deleting_a_channel_removes_it_from_monitors(client, org, sessions
         "/v1/monitors",
         json={
             "organization_id": org["org_id"],
+            "project_id": await default_project(client, org["org_id"], bearer(org["editor"])),
             "name": "API",
             "type": "http",
             "target": "https://api.example.com/health",
@@ -383,6 +385,7 @@ async def test_monitor_cannot_use_another_tenants_channel(client, org):
     foreign = await create_channel(client, org, webhook_body(org["other_org_id"]), who="outsider")
     body = {
         "organization_id": org["org_id"],
+        "project_id": await default_project(client, org["org_id"], bearer(org["editor"])),
         "name": "API",
         "type": "http",
         "target": "https://api.example.com/health",
@@ -405,6 +408,7 @@ async def test_monitor_cannot_use_another_tenants_channel(client, org):
 async def test_monitor_rejects_malformed_channel_ids(client, org):
     body = {
         "organization_id": org["org_id"],
+        "project_id": await default_project(client, org["org_id"], bearer(org["editor"])),
         "name": "API",
         "type": "http",
         "target": "https://api.example.com/health",
@@ -418,6 +422,7 @@ async def test_monitor_channel_ids_are_deduplicated(client, org):
     channel = await create_channel(client, org)
     body = {
         "organization_id": org["org_id"],
+        "project_id": await default_project(client, org["org_id"], bearer(org["editor"])),
         "name": "API",
         "type": "http",
         "target": "https://api.example.com/health",

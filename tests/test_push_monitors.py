@@ -23,6 +23,7 @@ from app.util.database import get_db_session
 from app.util.redis import get_redis_client
 from app.workers.check_worker import run_due_monitors
 from tests.conftest import dispose_test_engine, make_test_engine
+from tests.helpers.projects import default_project
 from tests.test_status_pages_api import FakeRedis, bearer, create_account, sent_emails
 
 
@@ -57,7 +58,8 @@ async def world(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
         created = await client.post(
             "/v1/monitors",
             json={"organization_id": org_id, "name": "Nightly backup", "type": "push", "target": "backup-job",
-                  "interval_seconds": 3600, "retries": 0},
+                  "interval_seconds": 3600, "retries": 0,
+                  "project_id": await default_project(client, org_id, bearer(owner))},
             headers=bearer(owner),
         )
         assert created.status_code == 201, created.text
@@ -94,7 +96,8 @@ async def test_push_monitors_get_a_secret_url(world):
     assert data["push_path"] == f"/v1/push/{data['push_token']}"
     other = await world["client"].post(
         "/v1/monitors",
-        json={"organization_id": world["org_id"], "name": "Site", "type": "http", "target": "https://example.com"},
+        json={"organization_id": world["org_id"], "name": "Site", "type": "http", "target": "https://example.com",
+              "project_id": await default_project(world["client"], world["org_id"], bearer(world["owner"]))},
         headers=bearer(world["owner"]),
     )
     assert (other.json()["data"]["push_token"], other.json()["data"]["push_path"]) == (None, None)
