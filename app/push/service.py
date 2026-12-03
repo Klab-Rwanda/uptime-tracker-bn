@@ -13,6 +13,7 @@ from app.models.heartbeat import Heartbeat
 from app.models.monitor import Monitor
 from app.organizations.models import Organization
 from app.services.notifications.delivery import DeliveryStore
+from app.util.metrics import PUSHES
 from app.workers.check_worker import record_result
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{16,64}")
@@ -85,4 +86,6 @@ async def receive_push(
         checked_at=now,
         error_message=(text or "The job reported a failure") if state == "down" else None,
     )
-    return await record_result(session, monitor, result, alerts=alerts)
+    heartbeat = await record_result(session, monitor, result, alerts=alerts)
+    PUSHES.labels(state).inc()
+    return heartbeat
