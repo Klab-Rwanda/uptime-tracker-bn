@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     # Run the scheduler and alert delivery inside the API process. For hosting
     # without a separate worker (e.g. Render free). Only with ONE API instance.
     run_workers_in_api: bool = False
+    # /metrics needs "Authorization: Bearer <token>" (or Basic, token as password)
+    # when set. Set it wherever the API is public.
+    metrics_token: SecretStr = SecretStr("")
+    # A separate worker process (python -m app.workers) serves its metrics here
+    worker_metrics_port: int | None = None
 
     # Webhooks
     # DEV ONLY: allows http:// and private/local targets. Must stay false in production.

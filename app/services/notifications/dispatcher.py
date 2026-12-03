@@ -13,6 +13,7 @@ from app.services.notifications.retry import (
     RetryPolicy,
     classify_failure,
 )
+from app.util.metrics import DELIVERIES
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,9 @@ SEND_TIMEOUT_FRACTION = 0.8
 def utcnow() -> datetime:
     return datetime.now(UTC)
 
+
+# A fixed set, so a strange payload can't create endless metric labels
+KNOWN_CHANNELS = frozenset({"email", "webhook", "slack"})
 
 class AttemptOutcome(StrEnum):
     SENT = "sent"
@@ -131,7 +135,7 @@ async def process_due(
 
     async def run(record: DeliveryRecord) -> AttemptOutcome:
         async with semaphore:
-            return await process_delivery(
+            outcome = await process_delivery(
                 store,
                 record.id,
                 send,
@@ -140,6 +144,10 @@ async def process_due(
                 clock=clock,
                 rng=rng,
             )
+        if outcome is not AttemptOutcome.SKIPPED:
+            channel = str(record.payload.get("channel_type", ""))
+            DELIVERIES.labels(channel if channel in KNOWN_CHANNELS else "other", outcome.value).inc()
+        return outcome
 
     results = await asyncio.gather(*(run(record) for record in due), return_exceptions=True)
 

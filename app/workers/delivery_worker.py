@@ -10,6 +10,7 @@ from app.services.notifications.sql_store import SqlDeliveryStore
 from app.services.slack import get_slack_sender
 from app.services.webhook import get_webhook_sender
 from app.util.database import engine, sessionLocal
+from app.util.metrics import DELIVERY_LAST_RUN
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ async def run_delivery_worker(*, poll_interval: float = POLL_INTERVAL_SECONDS) -
             counts = await process_due(store, sender)
             if counts:
                 logger.info("alerts processed", extra={k.value: v for k, v in counts.items()})
+            DELIVERY_LAST_RUN.set_to_current_time()
         except Exception:
             # A database blip must not stop the worker; the next round retries
             logger.exception("Delivery worker encountered an error")
