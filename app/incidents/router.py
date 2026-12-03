@@ -44,7 +44,6 @@ def _incident(incident: Incident) -> IncidentResponse:
         id=incident.id,
         organization_id=incident.organization_id,
         monitor_id=incident.monitor_id,
-        project_id=incident.project_id,
         status=incident.status,
         title=incident.title,
         cause=incident.cause,
