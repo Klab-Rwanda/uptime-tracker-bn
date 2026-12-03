@@ -28,6 +28,7 @@ from app.models.monitor import Monitor
 from app.services.incident_logic import InvalidIncidentTransition
 from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
+from app.util.metrics import INCIDENTS
 from app.websocket.events import incident_event_data, publish_event
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,7 @@ async def resolve_incident(
     # Build the answer now: a rollback below would expire `incident`, and
     # reloading it lazily isn't possible in async code
     response = IncidentEnvelope(data=_incident(incident))
+    INCIDENTS.labels("resolved").inc()
     await publish_event(
         incident.organization_id,
         "incident.resolved",
