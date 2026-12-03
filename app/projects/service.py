@@ -17,6 +17,7 @@ async def create_project(
     *,
     organization_id: UUID,
     name: str,
+    url: str | None = None,
     current: AuthenticatedUser,
 ) -> Project:
     _, membership = await _get_org_membership(
@@ -47,6 +48,7 @@ async def create_project(
     project = Project(
         organization_id=organization_id,
         name=name,
+        url=url,
     )
     session.add(project)
     await session.commit()
@@ -96,8 +98,10 @@ async def update_project(
     session: AsyncSession,
     *,
     project_id: UUID,
-    name: str,
+    name: str | None,
     current: AuthenticatedUser,
+    url: str | None = None,
+    url_sent: bool = False,
 ) -> Project:
     project = await session.get(Project, project_id)
     if project is None:
@@ -115,21 +119,23 @@ async def update_project(
             "An editor role or higher is required to update a project",
         )
 
-    existing = await session.scalar(
-        select(Project).where(
-            Project.organization_id == project.organization_id,
-            Project.name == name,
-            Project.id != project_id,
+    if name is not None:
+        existing = await session.scalar(
+            select(Project).where(
+                Project.organization_id == project.organization_id,
+                Project.name == name,
+                Project.id != project_id,
+            )
         )
-    )
-    if existing is not None:
-        raise APIError(
-            409,
-            "conflict",
-            "A project with this name already exists in the organization",
-        )
-
-    project.name = name
+        if existing is not None:
+            raise APIError(
+                409,
+                "conflict",
+                "A project with this name already exists in the organization",
+            )
+        project.name = name
+    if url_sent:
+        project.url = url
     await session.commit()
     await session.refresh(project)
     return project
