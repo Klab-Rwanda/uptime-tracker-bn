@@ -1,0 +1,18 @@
+# Local Prometheus: reads the API and the worker every 15 seconds.
+# Online (Grafana Cloud), see docs/monitoring.md instead.
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
+    # If you set METRICS_TOKEN in your local .env, add the same token here:
+    # authorization:
+    #   type: Bearer
+    #   credentials: <your METRICS_TOKEN>
+
+  - job_name: worker  # only when started with --profile worker
+    static_configs:
+      - targets: ["worker:9101"]
