@@ -32,11 +32,17 @@ class Settings(BaseSettings):
     brevo_smtp_key: SecretStr = SecretStr("")
     brevo_sender_email: str = ""
     brevo_sender_name: str = ""
+    # Brevo HTTP API key for alert emails (app/services/email). Optional so the
+    # app still starts without it.
     brevo_api_key: SecretStr = SecretStr("")
     email_code_ttl_minutes: int = 10
     app_frontend_url: str = "http://localhost:3000"
     invitation_ttl_hours: int = 48
+    # Frontend addresses allowed to call the API from a browser, comma-separated,
+    # e.g. "http://localhost:3000,https://app.example.com". Empty: no browser access.
     cors_origins: str = ""
+    # Run the scheduler and alert delivery inside the API process. For hosting
+    # without a separate worker (e.g. Render free). Only with ONE API instance.
     run_workers_in_api: bool = False
     # /metrics needs "Authorization: Bearer <token>" (or Basic, token as password)
     # when set. Set it wherever the API is public.
@@ -44,9 +50,16 @@ class Settings(BaseSettings):
     # A separate worker process (python -m app.workers) serves its metrics here
     worker_metrics_port: int | None = None
 
+    # Webhooks
+    # DEV ONLY: allows http:// and private/local targets. Must stay false in production.
     webhook_allow_private_targets: bool = False
+    # DEV ONLY: lets health checks reach localhost and private networks.
+    # Must stay false in production: otherwise any customer could make our
+    # servers fetch internal addresses (cloud metadata, admin panels).
     monitor_allow_private_targets: bool = False
 
+    # Notification channels: Fernet keys, comma-separated. The FIRST key encrypts;
+    # every key can decrypt, so keys can be rotated.
     channel_encryption_keys: SecretStr = SecretStr("")
 
     sentry_dsn: str | None = None
@@ -63,7 +76,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]
+    return Settings()  # type: ignore[call-arg]  # Values are loaded from environment.
 
 
 settings = get_settings()
