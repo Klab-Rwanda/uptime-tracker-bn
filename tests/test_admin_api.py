@@ -15,12 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.models import User
 from app.main import app
+from app.models.heartbeat import Heartbeat
+from app.models.incident import Incident
 from app.models.monitor import Monitor
 from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
 from app.workers.check_worker import run_due_monitors
 from tests.conftest import dispose_test_engine, make_test_engine
+from tests.helpers.projects import default_project
 from tests.test_status_pages_api import (
     FakeRedis,
     bearer,
@@ -184,7 +187,8 @@ async def test_suspension_locks_a_client_out_completely(world):
 async def test_unsuspending_restarts_push_clocks(world):
     push = await world["client"].post(
         "/v1/monitors",
-        json={"organization_id": world["org_id"], "name": "Backup", "type": "push", "target": "job", "interval_seconds": 3600},
+        json={"organization_id": world["org_id"], "name": "Backup", "type": "push", "target": "job", "interval_seconds": 3600,
+              "project_id": await default_project(world["client"], world["org_id"], bearer(world["owner"]))},
         headers=bearer(world["owner"]),
     )
     await admin(world, "POST", f"/organizations/{world['org_id']}/suspend", {"reason": "Abuse check"})
@@ -277,3 +281,61 @@ async def test_every_admin_action_is_logged_without_secrets(world):
     older = await admin(world, "GET", "/actions?before=" + body["next_before"].replace("+", "%2B"))
     assert [a["action"] for a in older["data"]] == ["user.created"]
     assert PASSWORD not in json.dumps(older)
+
+
+# --- charts ----------------------------------------------------------------------------------
+
+
+async def add_checks(world, statuses, at):
+    async with world["sessions"]() as s:
+        for i, status in enumerate(statuses):
+            s.add(Heartbeat(monitor_id=UUID(world["monitor"]), status=status, response_time_ms=50,
+                            checked_at=at + timedelta(seconds=i)))
+        await s.commit()
+
+
+async def test_checks_per_hour_with_failures(world):
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    await add_checks(world, ["up", "up", "down"], hour - timedelta(hours=2) + timedelta(minutes=10))
+    await add_checks(world, ["up"], hour - timedelta(days=3))  # outside 24h
+
+    chart = (await admin(world, "GET", "/charts/checks?period=24h"))["data"]
+    assert (chart["bucket"], len(chart["points"])) == ("hour", 24)
+    two_hours_ago = chart["points"][-3]
+    assert two_hours_ago["start"].startswith((hour - timedelta(hours=2)).strftime("%Y-%m-%dT%H:00:00"))
+    assert (two_hours_ago["checks"], two_hours_ago["failed"]) == (3, 1)
+    # Every other hour is there, as zero: a gap means the workers stopped
+    assert sum(p["checks"] for p in chart["points"]) == 3
+
+    week = (await admin(world, "GET", "/charts/checks?period=7d"))["data"]
+    assert (len(week["points"]), sum(p["checks"] for p in week["points"])) == (168, 4)
+
+
+async def test_incidents_per_day(world):
+    today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    async with world["sessions"]() as s:
+        for days_ago, resolved in ((1, True), (1, False), (5, True)):
+            started = today - timedelta(days=days_ago) + timedelta(hours=3)
+            s.add(Incident(
+                organization_id=UUID(world["org_id"]), monitor_id=UUID(world["monitor"]),
+                title="Customer API is down", status="resolved" if resolved else "open",
+                started_at=started, resolved_at=started + timedelta(hours=1) if resolved else None,
+            ))
+        await s.commit()
+
+    chart = (await admin(world, "GET", "/charts/incidents?period=7d"))["data"]
+    assert (chart["bucket"], len(chart["points"])) == ("day", 7)
+    yesterday, five_days_ago = chart["points"][-2], chart["points"][-6]
+    assert (yesterday["opened"], yesterday["resolved"]) == (2, 1)
+    assert (five_days_ago["opened"], five_days_ago["resolved"]) == (1, 1)
+    assert len((await admin(world, "GET", "/charts/incidents?period=90d"))["data"]["points"]) == 90
+
+
+@pytest.mark.parametrize("path", ["/charts/checks?period=1y", "/charts/incidents?period=24h"])
+async def test_chart_periods_are_checked(world, path):
+    await admin(world, "GET", path, expect=422)
+
+
+async def test_charts_are_admin_only(world):
+    resp = await world["client"].get("/v1/admin/charts/checks", headers=bearer(world["owner"]))
+    assert resp.status_code == 404

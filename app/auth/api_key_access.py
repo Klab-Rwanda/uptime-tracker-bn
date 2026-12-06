@@ -39,7 +39,6 @@ KNOWN_SCOPES = frozenset(
         "maintenance:read",
         "maintenance:write",
         "audit_logs:read",
-        "sdk:write",
     }
 )
 

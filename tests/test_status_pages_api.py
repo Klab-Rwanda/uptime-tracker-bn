@@ -23,6 +23,7 @@ from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
 from tests.conftest import dispose_test_engine, make_test_engine
+from tests.helpers.projects import default_project
 from tests.helpers.tenant import assert_tenant_isolated
 
 sent_emails: list[tuple[str, str, dict[str, str]]] = []
@@ -113,6 +114,7 @@ async def create_monitor(client, org_id, tokens, name) -> str:
         "/v1/monitors",
         json={
             "organization_id": org_id,
+            "project_id": await default_project(client, org_id, bearer(tokens)),
             "name": name,
             "type": "http",
             "target": f"https://internal-{name.lower().replace(' ', '-')}.acme.com/health?token=SECRET",

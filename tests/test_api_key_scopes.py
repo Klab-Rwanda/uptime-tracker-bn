@@ -69,12 +69,15 @@ async def world(env) -> dict:
     other = await client.post("/v1/organizations", json={"name": "Secret Co", "slug": f"secret-{tag}"}, headers=bearer(owner))
     org_id = org.json()["data"]["id"]
     await invite(client, org_id, owner, f"member_{tag}@example.com", "admin", member)
+    project = await client.post(
+        "/v1/projects", json={"organization_id": org_id, "name": "Web", "url": "https://example.com"}, headers=bearer(owner)
+    )
     monitor = await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "API", "type": "http", "target": "https://example.com"},
+        json={"organization_id": org_id, "project_id": project.json()["data"]["id"], "name": "API", "type": "http",
+              "target": "https://example.com"},
         headers=bearer(owner),
     )
-    project = await client.post("/v1/projects", json={"organization_id": org_id, "name": "Web"}, headers=bearer(owner))
     assert (monitor.status_code, project.status_code) == (201, 201), (monitor.text, project.text)
     return {
         **env,
@@ -113,7 +116,8 @@ def assert_scope_missing(resp, scope):
 
 
 def monitor_body(world):
-    return {"organization_id": world["org_id"], "name": f"M {uuid4().hex[:4]}", "type": "http", "target": "https://example.org"}
+    return {"organization_id": world["org_id"], "project_id": world["project"], "name": f"M {uuid4().hex[:4]}",
+            "type": "http", "target": "https://example.org"}
 
 
 async def test_a_key_without_monitor_scopes_cannot_touch_monitors(world):
