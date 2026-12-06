@@ -340,6 +340,8 @@ async def alerts_suppressed(
     - "resolved": silenced only when the incident started AND ended inside
       the same window, so nobody gets "resolved" for an alert they never got.
     """
+    if incident.monitor_id is None:
+      return False
     if not resolved:
         return await _suppressing_window(session, incident.monitor_id, now) is not None
     window = await _suppressing_window(session, incident.monitor_id, incident.started_at)

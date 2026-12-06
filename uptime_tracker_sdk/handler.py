@@ -20,8 +20,14 @@ class SDKLogHandler(logging.Handler):
             stack_trace = None
             exception_type = None
             if exc_info is not None:
-                exception_type = f"{exc_info[0].__module__}.{exc_info[0].__qualname__}"
-                stack_trace = "".join(format_exception(*exc_info))
+                exc_type, exc_value, exc_traceback = exc_info
+                if exc_type is not None and exc_value is not None:
+                    exception_type = (
+                        f"{exc_type.__module__}.{exc_type.__qualname__}"
+                    )
+                    stack_trace = "".join(
+                        format_exception(exc_type, exc_value, exc_traceback)
+                    )
 
             event = {
                 "project_id": getattr(self, "_project_id", ""),

@@ -1,7 +1,6 @@
 # UpTimeTracker API
 
-FastAPI backend for UpTimeTracker. The current feature branch implements user
-authentication only.
+FastAPI backend for UpTimeTracker.
 
 ## Requirements
 
@@ -9,24 +8,28 @@ authentication only.
 - PostgreSQL 16
 - Redis 7 (required for login rate limiting)
 
-## Python SDK
+## SDK packages
 
-The SDK package is in `uptime_tracker_sdk/`. Install it from a checkout at the
-repository root with:
+Choose the package for your application's runtime. Both SDKs send events to
+the same API and require an API key with the `sdk:write` scope.
+
+| Application | Package | Install after publishing |
+| --- | --- | --- |
+| Python | PyPI | `python -m pip install uptime-tracker-sdk` |
+| Node.js | npm | `npm install uptime-tracker-sdk` |
+
+Install the Python SDK from this checkout:
 
 ```powershell
 python -m pip install .\uptime_tracker_sdk
 ```
 
-For SDK development, use editable mode:
+For the Node.js SDK, run `npm install` and `npm test` from
+`npm/uptime-tracker-sdk/`. To consume it from another local project, follow the
+local-install instructions in its README.
 
-```powershell
-python -m pip install -e .\uptime_tracker_sdk
-```
-
-Once a release has been published to PyPI, install it in another project with
-`python -m pip install uptime-tracker-sdk`. See
-[`uptime_tracker_sdk/README.md`](uptime_tracker_sdk/README.md) for build details.
+See the [Python SDK guide](uptime_tracker_sdk/README.md) and
+[Node.js SDK guide](npm/uptime-tracker-sdk/README.md) for usage and release details.
 
 ## Run with Docker Compose
 

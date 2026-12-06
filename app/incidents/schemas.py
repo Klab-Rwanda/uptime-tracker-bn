@@ -12,7 +12,8 @@ IncidentStatusFilter = Literal["open", "acknowledged", "resolved", "active"]
 class IncidentResponse(BaseModel):
     id: UUID
     organization_id: UUID
-    monitor_id: UUID
+    monitor_id: UUID | None
+    project_id: UUID | None
     status: str
     title: str
     cause: str | None

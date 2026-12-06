@@ -39,9 +39,9 @@ def track_feature(feature_name: str):
                 _report(feature_name, exc)
                 raise
 
-        return wrapper
+        return sync_wrapper
 
-    return wrapper
+    return decorator
 
 
 def _report(feature_name: str, exc: Exception) -> None:

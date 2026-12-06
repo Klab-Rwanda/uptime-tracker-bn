@@ -464,7 +464,7 @@ async def get_public_page(session: AsyncSession, slug: str) -> PublicStatusPage:
             ),
         )
         for incident in past
-        if incident.resolved_at is not None
+        if incident.resolved_at is not None and incident.monitor_id is not None
         # Failures during planned work were expected: keep them off the record
         and not _covered_at(windows, incident.monitor_id, as_utc(incident.started_at))
     ][:MAX_HISTORY]
@@ -482,7 +482,8 @@ async def get_public_page(session: AsyncSession, slug: str) -> PublicStatusPage:
             for incident in incidents
             # Failures during planned work are expected: the monitor shows
             # "maintenance" instead, and its incident stays internal
-            if incident.monitor_id not in in_maintenance
+            if incident.monitor_id is not None
+            and incident.monitor_id not in in_maintenance
         ],
         maintenance=calendar,
         incident_history=history,

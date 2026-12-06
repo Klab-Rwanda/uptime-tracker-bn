@@ -293,3 +293,125 @@ async def test_websocket_key_stops_working_when_its_creator_leaves(world):
     assert left.status_code == 204, left.text
     with pytest.raises(APIError):  # not a member anymore
         await _authenticate_ws(key["token"], org)
+
+
+async def test_sdk_events_need_scope_and_open_and_resolve_project_incidents(
+    world, monkeypatch
+):
+    async def publish_event(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("app.sdk.service.publish_event", publish_event)
+
+    event = {
+        "project_id": world["project"],
+        "event_type": "error",
+        "level": "error",
+        "message": "checkout failed",
+    }
+    user_auth = await world["client"].post(
+        "/v1/sdk/events",
+        json={"events": [event]},
+        headers=bearer(world["owner"]),
+    )
+    assert user_auth.status_code == 401, user_auth.text
+
+    without_scope = await make_key(world, ["projects:read"])
+    denied = await call(
+        world,
+        without_scope,
+        "POST",
+        "/v1/sdk/events",
+        {"events": [event]},
+    )
+    assert_scope_missing(denied, "sdk:write")
+
+    sdk_key = await make_key(world, ["sdk:write"])
+    opened = await call(
+        world,
+        sdk_key,
+        "POST",
+        "/v1/sdk/events",
+        {"events": [event]},
+    )
+    assert opened.status_code == 200, opened.text
+    [opened_event] = opened.json()["data"]
+    assert opened_event["action"] == "opened"
+    assert opened_event["incident_id"]
+
+    details = await world["client"].get(
+        f"/v1/incidents/{opened_event['incident_id']}",
+        headers=bearer(world["owner"]),
+    )
+    assert details.status_code == 200, details.text
+    assert details.json()["data"]["monitor_id"] is None
+    assert details.json()["data"]["project_id"] == world["project"]
+
+    acknowledged = await world["client"].post(
+        f"/v1/incidents/{opened_event['incident_id']}/acknowledge",
+        headers=bearer(world["owner"]),
+    )
+    assert acknowledged.status_code == 200, acknowledged.text
+
+    resolved = await call(
+        world,
+        sdk_key,
+        "POST",
+        "/v1/sdk/events",
+        {
+            "events": [
+                {
+                    **event,
+                    "event_type": "resolved",
+                    "level": "info",
+                    "message": "checkout recovered",
+                }
+            ]
+        },
+    )
+    assert resolved.status_code == 200, resolved.text
+    [resolved_event] = resolved.json()["data"]
+    assert resolved_event["action"] == "resolved"
+    assert resolved_event["incident_id"] == opened_event["incident_id"]
+
+
+async def test_sdk_api_key_cannot_report_to_another_organizations_project(
+    world, monkeypatch
+):
+    other_project = await world["client"].post(
+        "/v1/projects",
+        json={"organization_id": world["other_org"], "name": "Other project"},
+        headers=bearer(world["owner"]),
+    )
+    assert other_project.status_code == 201, other_project.text
+    sdk_key = await make_key(world, ["sdk:write"])
+
+    async def ingest_event(*_args, **_kwargs):
+        pytest.fail("No events should be ingested when any project is unauthorized")
+
+    monkeypatch.setattr("app.sdk.service.ingest_event", ingest_event)
+    response = await call(
+        world,
+        sdk_key,
+        "POST",
+        "/v1/sdk/events",
+        {
+            "events": [
+                {
+                    "project_id": world["project"],
+                    "event_type": "error",
+                    "level": "error",
+                    "message": "authorized project",
+                },
+                {
+                    "project_id": other_project.json()["data"]["id"],
+                    "event_type": "error",
+                    "level": "error",
+                    "message": "must not be accepted",
+                }
+            ]
+        },
+    )
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "project_not_found"

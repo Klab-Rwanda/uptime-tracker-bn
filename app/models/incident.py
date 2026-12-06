@@ -50,9 +50,21 @@ class Incident(Base):
             postgresql_where=text("status <> 'resolved'"),
             sqlite_where=text("status <> 'resolved'"),
         ),
+        Index(
+            "incidents_one_active_per_project",
+            "project_id",
+            unique=True,
+            postgresql_where=text(
+                "monitor_id IS NULL AND project_id IS NOT NULL AND status <> 'resolved'"
+            ),
+            sqlite_where=text(
+                "monitor_id IS NULL AND project_id IS NOT NULL AND status <> 'resolved'"
+            ),
+        ),
         Index("incidents_org_status_started_idx", "organization_id", "status", "started_at"),
         # A monitor's incident history (monitor pages, status page)
         Index("incidents_monitor_started_idx", "monitor_id", "started_at"),
+        Index("incidents_project_idx", "organization_id", "project_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -61,11 +73,16 @@ class Incident(Base):
         ForeignKey("organizations.id", ondelete="CASCADE"),
         nullable=False,
     )
-    # Must be a monitor of the same organization: the incident service checks this
-    monitor_id: Mapped[UUID] = mapped_column(
+    # SDK incidents are attributed to a project and have no monitor.
+    monitor_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("monitors.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
+    )
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("projects.id", ondelete="SET NULL"),
+        nullable=True,
     )
 
     status: Mapped[str] = mapped_column(

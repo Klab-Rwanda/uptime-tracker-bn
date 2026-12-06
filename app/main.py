@@ -22,6 +22,7 @@ from app.projects.router import router as projects_router
 from app.push.router import router as push_router
 from app.routes import health
 from app.routes.checks import router as checks_router
+from app.sdk.router import router as sdk_router
 from app.status_pages.router import public_router as public_status_router
 from app.status_pages.router import router as status_pages_router
 from app.uptime.router import router as uptime_router
@@ -86,6 +87,7 @@ app.include_router(ws_router)
 app.include_router(health.router)
 app.include_router(checks_router)
 app.include_router(push_router)
+app.include_router(sdk_router)
 
 
 @app.exception_handler(APIError)
