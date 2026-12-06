@@ -8,28 +8,17 @@ FastAPI backend for UpTimeTracker.
 - PostgreSQL 16
 - Redis 7 (required for login rate limiting)
 
-## SDK packages
+## Node.js SDK
 
-Choose the package for your application's runtime. Both SDKs send events to
-the same API and require an API key with the `sdk:write` scope.
+Install the SDK in a Node.js application:
 
-| Application | Package | Install after publishing |
-| --- | --- | --- |
-| Python | PyPI | `python -m pip install uptime-tracker-sdk` |
-| Node.js | npm | `npm install uptime-tracker-sdk` |
-
-Install the Python SDK from this checkout:
-
-```powershell
-python -m pip install .\uptime_tracker_sdk
+```sh
+npm install uptime-tracker-sdk
 ```
 
-For the Node.js SDK, run `npm install` and `npm test` from
-`npm/uptime-tracker-sdk/`. To consume it from another local project, follow the
-local-install instructions in its README.
-
-See the [Python SDK guide](uptime_tracker_sdk/README.md) and
-[Node.js SDK guide](npm/uptime-tracker-sdk/README.md) for usage and release details.
+The SDK requires Node.js 18 or newer, an UpTimeTracker API URL, and an API key
+with the `sdk:write` scope. See the [Node.js SDK guide](npm/uptime-tracker-sdk/README.md)
+for configuration, integration examples, and troubleshooting.
 
 ## Run with Docker Compose
 
