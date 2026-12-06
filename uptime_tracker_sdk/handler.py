@@ -4,8 +4,6 @@ import logging
 from datetime import UTC, datetime
 from traceback import format_exception
 
-from .client import UptimeTrackerClient
-
 
 class SDKLogHandler(logging.Handler):
     """Attach to the root logger to capture logger.error / logger.exception."""
@@ -48,5 +46,5 @@ class SDKLogHandler(logging.Handler):
                 "timestamp": datetime.now(UTC),
             }
             self._enqueue(event)
-        except Exception:  # noqa: BLE001 — never crash the user's app
-            pass
+        except Exception:  # noqa: BLE001 - keep telemetry failures out of application logging
+            self.handleError(record)

@@ -3,9 +3,9 @@
 import asyncio
 import functools
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from traceback import format_exception
-from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -63,5 +63,8 @@ def _report(feature_name: str, exc: Exception) -> None:
     if enqueue is not None:
         try:
             enqueue(event)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.exception(
+                "Failed to enqueue UpTimeTracker event for feature %s",
+                feature_name,
+            )

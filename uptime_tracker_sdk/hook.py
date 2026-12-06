@@ -1,9 +1,12 @@
 """sys.excepthook integration — capture unhandled crashes."""
 
+import logging
 import sys
 import traceback
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Callable
+
+logger = logging.getLogger(__name__)
 
 
 def install_exception_hook(enqueue_callback: Callable[[dict], None]) -> None:
@@ -27,8 +30,8 @@ def install_exception_hook(enqueue_callback: Callable[[dict], None]) -> None:
                 "timestamp": datetime.now(UTC),
             }
             enqueue_callback(event)
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.exception("Failed to enqueue an unhandled exception for UpTimeTracker")
         finally:
             # Also call the original hook so Python still prints the traceback
             original_hook(exc_type, exc_value, exc_traceback)
