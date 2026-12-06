@@ -9,6 +9,25 @@ authentication only.
 - PostgreSQL 16
 - Redis 7 (required for login rate limiting)
 
+## Python SDK
+
+The SDK package is in `uptime_tracker_sdk/`. Install it from a checkout at the
+repository root with:
+
+```powershell
+python -m pip install .\uptime_tracker_sdk
+```
+
+For SDK development, use editable mode:
+
+```powershell
+python -m pip install -e .\uptime_tracker_sdk
+```
+
+Once a release has been published to PyPI, install it in another project with
+`python -m pip install uptime-tracker-sdk`. See
+[`uptime_tracker_sdk/README.md`](uptime_tracker_sdk/README.md) for build details.
+
 ## Run with Docker Compose
 
 Create the local environment file and set a random `JWT_SECRET` of at least
