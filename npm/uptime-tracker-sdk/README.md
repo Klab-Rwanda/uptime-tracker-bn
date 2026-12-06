@@ -38,7 +38,10 @@ const uptimeTracker = new UptimeTrackerClient({
   projectId,
   baseUrl, // API origin only, for example https://uptime.example.com
   environment: process.env.NODE_ENV ?? "production",
-  appVersion: process.env.APP_VERSION,
+  ...(process.env.UPTIME_TRACKER_HEARTBEAT_URL
+    ? { heartbeatUrl: process.env.UPTIME_TRACKER_HEARTBEAT_URL }
+    : {}),
+  ...(process.env.APP_VERSION ? { appVersion: process.env.APP_VERSION } : {}),
 });
 
 try {
@@ -71,11 +74,53 @@ need to know whether the API accepted the report.
 | `apiKey` | Yes | API key with the `sdk:write` scope. |
 | `projectId` | Yes | UUID of the project that should receive incidents. |
 | `baseUrl` | Recommended | API origin, without `/v1`. Defaults to `http://localhost:8000`. |
+| `heartbeatUrl` | Only for heartbeat monitors | Full `heartbeat_url` returned when a Push/SDK monitor is created. |
 | `environment` | No | Environment label, such as `production` or `staging`. Defaults to `production`. |
 | `appVersion` | No | Version of the application sending events. |
 
 Set `baseUrl` to your deployed API in production. The localhost default is
 intended for local development.
+
+## Monitor scheduled jobs with a heartbeat
+
+A Push/SDK monitor checks that a scheduled job is running. It is separate from
+exception reporting: the SDK does not send heartbeats automatically, and the
+heartbeat URL is not the URL of the application being monitored.
+
+1. In UpTimeTracker, create a monitor with type **SDK** (or **Push/Heartbeat**).
+2. The create-monitor API response includes `data.heartbeat_url`, a complete
+   URL containing that monitor's secret token. Copy the full value.
+3. Store it as `UPTIME_TRACKER_HEARTBEAT_URL` in the server's environment or
+   secret manager. In Vercel, add it under **Project Settings → Environment
+   Variables** and redeploy. Do not add it to browser/client variables, commit
+   it, or print it in logs.
+4. Configure the SDK with that value and send one heartbeat after each job run:
+
+```js
+try {
+  await runScheduledJob();
+} catch (error) {
+  try {
+    await uptimeTracker.sendHeartbeat({
+      status: "down",
+      message: error instanceof Error ? error.message : String(error),
+    });
+  } catch (heartbeatError) {
+    console.error("Could not report the failed job heartbeat:", heartbeatError);
+  }
+  throw error;
+}
+
+await uptimeTracker.sendHeartbeat({ status: "up" });
+```
+
+`sendHeartbeat()` defaults to `up`; it also accepts `status: "down"`, an
+optional `message`, and `durationMs`. Send heartbeats from the scheduled job
+itself—not on every website request. The monitor becomes down if the expected
+heartbeat does not arrive within its configured interval and grace period.
+The **Test** button cannot run a push monitor's job; a heartbeat request is the
+test. If you only need to check whether a website responds, use an HTTP monitor
+instead.
 
 ## Send custom events
 

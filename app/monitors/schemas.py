@@ -194,6 +194,7 @@ class MonitorResponse(BaseModel):
     push_token: str | None = None
     # Push monitors: the job calls POST or GET <API address><push_path>
     push_path: str | None = None
+    heartbeat_url: str | None = None
     created_at: datetime
     updated_at: datetime
 

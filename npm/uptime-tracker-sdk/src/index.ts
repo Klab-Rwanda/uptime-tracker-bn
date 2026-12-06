@@ -11,8 +11,15 @@ export interface SDKConfig {
   apiKey: string;
   projectId: string;
   baseUrl?: string;
+  heartbeatUrl?: string;
   environment?: string;
   appVersion?: string;
+}
+
+export interface SDKHeartbeatOptions {
+  status?: "up" | "down";
+  message?: string;
+  durationMs?: number;
 }
 
 export interface SDKEvent {
@@ -90,6 +97,18 @@ export class UptimeTrackerClient {
     if (!["http:", "https:"].includes(parsedBaseUrl.protocol)) {
       throw new TypeError("baseUrl must use HTTP or HTTPS");
     }
+    const heartbeatUrl = config.heartbeatUrl ?? "";
+    if (heartbeatUrl) {
+      let parsedHeartbeatUrl: URL;
+      try {
+        parsedHeartbeatUrl = new URL(heartbeatUrl);
+      } catch {
+        throw new TypeError("heartbeatUrl must be a valid HTTP or HTTPS URL");
+      }
+      if (!["http:", "https:"].includes(parsedHeartbeatUrl.protocol)) {
+        throw new TypeError("heartbeatUrl must use HTTP or HTTPS");
+      }
+    }
     if (typeof fetchImpl !== "function") {
       throw new TypeError("A fetch implementation is required");
     }
@@ -98,6 +117,7 @@ export class UptimeTrackerClient {
       apiKey: config.apiKey,
       projectId: config.projectId,
       baseUrl: baseUrl.replace(/\/+$/, ""),
+      heartbeatUrl,
       environment: config.environment ?? "production",
       appVersion: config.appVersion ?? "",
     };
@@ -152,6 +172,46 @@ export class UptimeTrackerClient {
       incidentId: result.incident_id,
       message: result.message,
     }));
+  }
+
+  async sendHeartbeat(options: SDKHeartbeatOptions = {}): Promise<void> {
+    if (!this.config.heartbeatUrl) {
+      throw new TypeError("heartbeatUrl is required to send a heartbeat");
+    }
+
+    const status = options.status ?? "up";
+    if (status !== "up" && status !== "down") {
+      throw new TypeError("Heartbeat status must be 'up' or 'down'");
+    }
+    if (options.message !== undefined && options.message.length > 1000) {
+      throw new RangeError("Heartbeat message must be at most 1000 characters");
+    }
+    if (
+      options.durationMs !== undefined &&
+      (!Number.isInteger(options.durationMs) ||
+        options.durationMs < 0 ||
+        options.durationMs > 86_400_000)
+    ) {
+      throw new RangeError("durationMs must be an integer from 0 to 86400000");
+    }
+
+    const url = new URL(this.config.heartbeatUrl);
+    url.searchParams.set("status", status);
+    if (options.message !== undefined) {
+      url.searchParams.set("msg", options.message);
+    }
+    if (options.durationMs !== undefined) {
+      url.searchParams.set("duration_ms", String(options.durationMs));
+    }
+
+    const response = await this.fetchImpl(url, { method: "POST" });
+    if (!response.ok) {
+      const body = (await response.text()).slice(0, 500);
+      throw new UptimeTrackerError(
+        `Heartbeat request failed with HTTP ${response.status}${body ? `: ${body}` : ""}`,
+        response.status,
+      );
+    }
   }
 
   async captureException(

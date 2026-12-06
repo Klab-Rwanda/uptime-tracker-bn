@@ -91,6 +91,59 @@ test("captureException sends exception details", async () => {
   assert.match(event.stack_trace, /TypeError: invalid input/);
 });
 
+test("sends heartbeat status to the configured monitor URL", async () => {
+  let requestUrl;
+  let requestOptions;
+  const client = new UptimeTrackerClient(
+    {
+      apiKey: "sk_live_test",
+      projectId: "project-id",
+      heartbeatUrl: "https://api.example.com/v1/push/secret-token",
+    },
+    async (url, options) => {
+      requestUrl = url.toString();
+      requestOptions = options;
+      return new Response(null, { status: 200 });
+    },
+  );
+
+  await client.sendHeartbeat({
+    status: "down",
+    message: "Worker failed",
+    durationMs: 125,
+  });
+
+  const url = new URL(requestUrl);
+  assert.equal(url.origin, "https://api.example.com");
+  assert.equal(url.pathname, "/v1/push/secret-token");
+  assert.equal(url.searchParams.get("status"), "down");
+  assert.equal(url.searchParams.get("msg"), "Worker failed");
+  assert.equal(url.searchParams.get("duration_ms"), "125");
+  assert.deepEqual(requestOptions, { method: "POST" });
+});
+
+test("requires a configured heartbeat URL and surfaces heartbeat HTTP errors", async () => {
+  const clientWithoutHeartbeatUrl = new UptimeTrackerClient({
+    apiKey: "sk_live_test",
+    projectId: "project-id",
+  });
+  await assert.rejects(clientWithoutHeartbeatUrl.sendHeartbeat(), TypeError);
+
+  const client = new UptimeTrackerClient(
+    {
+      apiKey: "sk_live_test",
+      projectId: "project-id",
+      heartbeatUrl: "https://api.example.com/v1/push/secret-token",
+    },
+    async () => new Response("monitor paused", { status: 409 }),
+  );
+  await assert.rejects(client.sendHeartbeat(), (error) =>
+    error instanceof UptimeTrackerError &&
+    error.statusCode === 409 &&
+    error.message.includes("monitor paused"),
+  );
+});
+
 test("HTTP errors are returned to the caller", async () => {
   const client = new UptimeTrackerClient(
     { apiKey: "sk_live_test", projectId: "project-id" },
