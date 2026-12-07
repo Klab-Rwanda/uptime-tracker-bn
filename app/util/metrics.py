@@ -1,10 +1,3 @@
-"""Prometheus metrics: every metric the app exposes is defined here, so the
-Grafana dashboard (monitoring/grafana) and the code always agree on names.
-
-The API serves them at /metrics (protected by METRICS_TOKEN when it is set).
-A separate worker process serves its own at :WORKER_METRICS_PORT.
-"""
-
 import base64
 import hmac
 import time
@@ -34,28 +27,51 @@ LATENCY = Histogram(
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 )
 
-MONITOR_CHECKS = Counter(
+CHECKS = Counter(
     "monitor_checks_total",
-    "Total monitor checks run",
-    ["monitor_type", "status"],
+    "Stored check results",
+    ["type", "result"],
+)
+CHECK_DURATION = Histogram(
+    "monitor_check_duration_seconds",
+    "How long one check took, retries included",
+    ["type"],
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
+)
+PUSHES = Counter(
+    "push_heartbeats_total",
+    "Heartbeats received from push monitors' jobs",
+    ["result"],
+)
+INCIDENTS = Counter(
+    "incidents_total",
+    "Incidents opened or resolved",
+    ["event"],
+)
+SCHEDULER_LAST_RUN = Gauge(
+    "scheduler_last_run_timestamp_seconds",
+    "When the scheduler last finished a round",
+)
+SCHEDULER_RUN_DURATION = Histogram(
+    "scheduler_run_duration_seconds",
+    "How long one scheduler round took",
+    buckets=(0.1, 0.5, 1, 2.5, 5, 10, 30, 60, 120),
 )
 
-MONITOR_RESPONSE_TIME = Histogram(
-    "monitor_response_time_ms",
-    "Monitor check response time in milliseconds",
-    ["monitor_type"],
-    buckets=(10, 50, 100, 250, 500, 1000, 2500, 5000, 10000),
+DELIVERIES = Counter(
+    "alert_deliveries_total",
+    "Alert delivery attempts and how they ended",
+    ["channel", "outcome"],
 )
-
-MONITOR_STATUS = Gauge(
-    "monitor_status",
-    "Current monitor status (1=up, 0=down)",
-    ["monitor_id", "monitor_name", "monitor_type"],
+DELIVERY_LAST_RUN = Gauge(
+    "delivery_worker_last_run_timestamp_seconds",
+    "When the alert delivery worker last finished a round",
 )
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+      
         if request.url.path == "/metrics":
             return await call_next(request)
 
@@ -66,6 +82,8 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             status = response.status_code
             return response
         finally:
+          
+          
             route = request.scope.get("route")
             path = getattr(route, "path", "unmatched")
             elapsed = time.perf_counter() - start
@@ -74,8 +92,6 @@ class MetricsMiddleware(BaseHTTPMiddleware):
 
 
 def _token_matches(header: str, token: str) -> bool:
-    """Accept "Bearer <token>" or Basic auth with the token as the password
-    (any user name), since tools like Grafana Cloud send one or the other."""
     scheme, _, value = header.partition(" ")
     if scheme.lower() == "bearer":
         given = value.strip()
@@ -92,7 +108,7 @@ def _token_matches(header: str, token: str) -> bool:
 async def metrics_endpoint(request: Request) -> Response:
     token = get_settings().metrics_token.get_secret_value()
     if token and not _token_matches(request.headers.get("authorization", ""), token):
-        # Route names and traffic numbers are not for everyone to read
+      
         return Response(status_code=401, headers={"WWW-Authenticate": 'Bearer realm="metrics"'})
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

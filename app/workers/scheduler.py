@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.monitor import Monitor
 from app.services.notifications.sql_store import SqlDeliveryStore
 from app.util.database import engine, sessionLocal
+from app.util.metrics import SCHEDULER_LAST_RUN, SCHEDULER_RUN_DURATION
 from app.util.redis import get_redis_client
 from app.websocket.events import publish_event
 from app.workers.check_worker import run_due_monitors
@@ -80,5 +82,8 @@ async def run_scheduler() -> None:
                         await _expire_push_monitors(session)
         except Exception:
             logger.exception("Scheduler encountered an error")
+        else:
+            SCHEDULER_LAST_RUN.set_to_current_time()
+            SCHEDULER_RUN_DURATION.observe(time.perf_counter() - started)
 
         await asyncio.sleep(POLL_INTERVAL_SECONDS)

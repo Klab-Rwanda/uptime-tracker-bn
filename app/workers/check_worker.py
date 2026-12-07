@@ -19,7 +19,8 @@ from app.organizations.models import Organization
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
 from app.services.status import run_with_retry
-from app.util.metrics import MONITOR_CHECKS, MONITOR_RESPONSE_TIME, MONITOR_STATUS
+from app.util.metrics import CHECK_DURATION, CHECKS, INCIDENTS
+from app.util.sentry import monitor_scope
 from app.websocket.events import incident_event_data, publish_event
 from app.workers.heartbeat import save_heartbeat
 
@@ -74,6 +75,7 @@ async def record_result(
     organization_id = monitor.organization_id
     previous_status = monitor.current_status
     monitor_name = monitor.name
+    monitor_type = monitor.monitor_type
     heartbeat = await save_heartbeat(session, monitor, result)
     CHECKS.labels(monitor.monitor_type, heartbeat.status).inc()
     await publish_event(
@@ -94,7 +96,8 @@ async def record_result(
             await ensure_incident_alerts(session, alerts, evaluation)
     except Exception:
         await session.rollback()
-        logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
+        with monitor_scope(monitor_type, monitor_id):
+            logger.exception("incident evaluation failed", extra={"monitor_id": str(monitor_id)})
     else:
         if evaluation.action is IncidentAction.OPEN:
             INCIDENTS.labels("opened").inc()
@@ -150,11 +153,13 @@ async def run_due_monitors(
             monitor = await session.get(Monitor, monitor_id)
             if monitor is None or not monitor.is_active:
                 return False
+            monitor_type = monitor.monitor_type
             try:
                 await run_monitor(session, monitor, check=check, alerts=alerts, now=now)
             except Exception:
                 await session.rollback()
-                logger.exception("Failed to run monitor", extra={"monitor_id": str(monitor_id)})
+                with monitor_scope(monitor_type, monitor_id):
+                    logger.exception("Failed to run monitor", extra={"monitor_id": str(monitor_id)})
                 return False
             return True
 
