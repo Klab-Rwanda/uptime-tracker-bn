@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
+from app.models.monitor import Monitor
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
 
@@ -163,5 +164,8 @@ async def delete_project(
             "An owner or administrator role is required to delete a project",
         )
 
+    monitors = await session.scalars(select(Monitor).where(Monitor.project_id == project_id))
+    for monitor in monitors.all():
+        await session.delete(monitor)
     await session.delete(project)
     await session.commit()
