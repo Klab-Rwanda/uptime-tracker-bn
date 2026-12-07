@@ -2,17 +2,20 @@ import json
 import secrets
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.models import User
 from app.main import app
 from app.notification_channels.crypto import ChannelCipher
 from app.notification_channels.dependencies import get_channel_cipher
+from app.organizations.models import OrganizationMembership
 from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
@@ -70,7 +73,17 @@ async def world(env) -> dict:
     org = await client.post("/v1/organizations", json={"name": "Acme", "slug": f"acme-{tag}"}, headers=bearer(tokens["owner"]))
     org_id = org.json()["data"]["id"]
     for role in ("admin", "editor", "viewer"):
-        await invite(client, org_id, tokens["owner"], emails[role], role, tokens[role])
+        await invite(client, org_id, tokens["owner"], emails[role], "editor" if role == "admin" else role, tokens[role])
+    async with env["sessions"]() as session:
+        await session.execute(
+            update(OrganizationMembership)
+            .where(
+                OrganizationMembership.organization_id == UUID(org_id),
+                OrganizationMembership.user_id == select(User.id).where(User.email == emails["admin"]).scalar_subquery(),
+            )
+            .values(role="admin")
+        )
+        await session.commit()
     other = await client.post("/v1/organizations", json={"name": "Other", "slug": f"other-{tag}"}, headers=bearer(tokens["outsider"]))
     return {
         **env,

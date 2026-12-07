@@ -1,3 +1,5 @@
+import ipaddress
+import re
 import secrets
 from datetime import datetime
 from typing import Literal
@@ -7,6 +9,19 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 MonitorType = Literal["http", "https", "tcp", "dns", "push"]
+
+HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+
+
+def tcp_target(host: str, port: int) -> str:
+    host = host.strip().strip("[]")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if not HOSTNAME.match(host):
+            raise ValueError("Host must be an IP address or a hostname") from None
+        return f"{host}:{port}"
+    return f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}"
 
 
 def check_target(monitor_type: str, target: str) -> str:
@@ -73,6 +88,7 @@ class MonitorCreate(MonitorSettings):
     type: MonitorType
     target: str = Field(default="", max_length=2048)
     port: int | None = Field(default=None, ge=1, le=65535)
+    host: str | None = Field(default=None, max_length=255)
 
     @field_validator("name")
     @classmethod
@@ -87,6 +103,10 @@ class MonitorCreate(MonitorSettings):
         if self.type == "push":
             self.target = secrets.token_urlsafe(32)
             return self
+        if self.host and self.host.strip():
+            if self.type != "tcp" or self.port is None:
+                raise ValueError("A host needs a tcp monitor with a port")
+            self.target = tcp_target(self.host, self.port)
         if self.target.strip():  # typed in: check it now; else derived later
             self.target = check_target(self.type, self.target)
         return self
@@ -99,6 +119,7 @@ class MonitorBatchItem(MonitorSettings):
     type: Literal["http", "https", "tcp", "dns", "push", "sdk"]
     name: str | None = Field(default=None, min_length=1, max_length=255)
     port: int | None = Field(default=None, ge=1, le=65535)
+    host: str | None = Field(default=None, max_length=255)
 
     @field_validator("type")
     @classmethod
@@ -109,8 +130,8 @@ class MonitorBatchItem(MonitorSettings):
     def tcp_needs_a_port(self) -> "MonitorBatchItem":
         if self.type == "tcp" and self.port is None:
             raise ValueError("A tcp monitor needs a port")
-        if self.type != "tcp" and self.port is not None:
-            raise ValueError("Only tcp monitors take a port")
+        if self.type != "tcp" and (self.port is not None or self.host):
+            raise ValueError("Only tcp monitors take a port or a host")
         return self
 
 

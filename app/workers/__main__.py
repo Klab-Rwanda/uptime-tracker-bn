@@ -12,6 +12,7 @@ from prometheus_client import start_http_server
 
 from app.util.config import get_settings
 from app.util.logs import setup_logging
+from app.util.sentry import init_sentry
 from app.workers.delivery_worker import run_delivery_worker
 from app.workers.scheduler import run_scheduler
 
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 async def main() -> None:
     setup_logging()
+    init_sentry(component="worker")
     logger.info("Workers starting")
     port = get_settings().worker_metrics_port
     if port:

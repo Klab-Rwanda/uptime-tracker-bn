@@ -12,6 +12,7 @@ from app.auth.api_key_access import check_grant_organization
 from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.auth.models import User
+from app.notification_channels.defaults import add_default_email_channel
 from app.notifications.brevo import EmailDeliveryError, send_email
 from app.organizations.models import (
     Organization,
@@ -74,6 +75,9 @@ async def create_organization(
         role=OWNER_ROLE,
     )
     session.add(membership)
+    add_default_email_channel(
+        session, organization_id=organization.id, email=owner.email, user_id=owner.id
+    )
     await session.commit()
     await session.refresh(organization)
     await session.refresh(membership)
