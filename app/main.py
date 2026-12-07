@@ -1,7 +1,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 
-import sentry_sdk
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -32,17 +31,13 @@ from app.util.errors import register_error_handlers
 from app.util.logs import register_logging
 from app.util.metrics import register_metrics
 from app.util.redis import close_redis_client
+from app.util.sentry import init_sentry
 from app.websocket.events import forward_events
 from app.websocket.router import router as ws_router
 from app.workers.in_process import workers_in_background
 
 _settings = get_settings()
-if _settings.sentry_dsn:
-    sentry_sdk.init(
-        dsn=_settings.sentry_dsn,
-        environment=_settings.sentry_environment,
-        traces_sample_rate=0.2,
-    )
+init_sentry(component="api")
 
 
 @asynccontextmanager
