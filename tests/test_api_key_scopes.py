@@ -8,11 +8,13 @@ from uuid import UUID, uuid4
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.api_key_access import KNOWN_SCOPES
 from app.auth.errors import APIError
 from app.main import app
+from app.organizations.models import OrganizationMembership
 from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
@@ -51,7 +53,7 @@ async def env(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
     app.dependency_overrides[get_db_session] = override_session
     app.dependency_overrides[get_redis_client] = lambda: redis
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield {"client": client}
+        yield {"client": client, "sessions": sessions}
     app.dependency_overrides.clear()
     await dispose_test_engine(engine)
     get_settings.cache_clear()
@@ -68,7 +70,14 @@ async def world(env) -> dict:
     org = await client.post("/v1/organizations", json={"name": "Acme", "slug": f"acme-{tag}"}, headers=bearer(owner))
     other = await client.post("/v1/organizations", json={"name": "Secret Co", "slug": f"secret-{tag}"}, headers=bearer(owner))
     org_id = org.json()["data"]["id"]
-    await invite(client, org_id, owner, f"member_{tag}@example.com", "admin", member)
+    await invite(client, org_id, owner, f"member_{tag}@example.com", "editor", member)
+    async with env["sessions"]() as session:
+        await session.execute(
+            update(OrganizationMembership)
+            .where(OrganizationMembership.organization_id == UUID(org_id), OrganizationMembership.role == "editor")
+            .values(role="admin")
+        )
+        await session.commit()
     project = await client.post(
         "/v1/projects", json={"organization_id": org_id, "name": "Web", "url": "https://example.com"}, headers=bearer(owner)
     )
@@ -215,7 +224,7 @@ async def test_keys_can_never_manage_keys_members_or_ownership(world):
         ("PATCH", f"/v1/organizations/{org}", {"name": "Renamed"}),
         ("POST", f"/v1/organizations/{org}/transfer-ownership", {"new_owner_user_id": str(uuid4())}),
         ("POST", f"/v1/organizations/{org}/members", {"email": "x@example.com", "role": "admin"}),
-        ("POST", f"/v1/organizations/{org}/invitations", {"email": "x@example.com", "role": "admin"}),
+        ("POST", f"/v1/organizations/{org}/invitations", {"email": "x@example.com", "role": "editor"}),
         ("GET", f"/v1/organizations/{org}/invitations", None),
         ("DELETE", f"/v1/organizations/{org}/invitations/{uuid4()}", None),
         ("DELETE", f"/v1/organizations/{org}/members/me", None),

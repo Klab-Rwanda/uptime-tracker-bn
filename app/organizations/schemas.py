@@ -86,7 +86,7 @@ class InvitationCreate(BaseModel):
     @classmethod
     def normalize_role(cls, value: str) -> str:
         cleaned = value.strip().lower()
-        if cleaned not in ("owner", "admin", "editor", "viewer", "member"):
+        if cleaned not in ("editor", "viewer", "member"):
             raise ValueError("Invalid role")
         return cleaned
 
