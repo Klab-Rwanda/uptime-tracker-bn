@@ -45,6 +45,7 @@ def _incident(incident: Incident) -> IncidentResponse:
         id=incident.id,
         organization_id=incident.organization_id,
         monitor_id=incident.monitor_id,
+        project_id=incident.project_id,
         status=incident.status,
         title=incident.title,
         cause=incident.cause,
@@ -107,7 +108,11 @@ async def get_incident(
 
 
 
-async def _monitor_name(session: AsyncSession, monitor_id: UUID) -> str | None:
+async def _monitor_name(
+    session: AsyncSession, monitor_id: UUID | None
+) -> str | None:
+    if monitor_id is None:
+        return None
     monitor = await session.get(Monitor, monitor_id)
     return monitor.name if monitor else None
 

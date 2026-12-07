@@ -27,6 +27,7 @@ KNOWN_SCOPES = frozenset(
     {
         "monitors:read",
         "monitors:write",
+        "sdk:write",
         "projects:read",
         "projects:write",
         "organizations:read",

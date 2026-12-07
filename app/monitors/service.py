@@ -42,7 +42,11 @@ def _deserialize_list(raw: str | None) -> list | None:
         return [raw]
 
 
-def to_monitor_response(monitor: Monitor) -> MonitorResponse:
+def to_monitor_response(
+    monitor: Monitor,
+    *,
+    heartbeat_url: str | None = None,
+) -> MonitorResponse:
     accepted_codes = _deserialize_list(monitor.expected_status_codes)
     regions = _deserialize_list(monitor.regions)
     channels = _deserialize_list(monitor.notification_channel_ids)
@@ -67,6 +71,7 @@ def to_monitor_response(monitor: Monitor) -> MonitorResponse:
         is_active=monitor.is_active,
         push_token=monitor.push_token,
         push_path=push_path(monitor.push_token) if monitor.push_token else None,
+        heartbeat_url=heartbeat_url if monitor.push_token else None,
         created_at=monitor.created_at,
         updated_at=monitor.updated_at,
     )

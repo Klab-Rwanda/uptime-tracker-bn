@@ -1,13 +1,24 @@
 # UpTimeTracker API
 
-FastAPI backend for UpTimeTracker. The current feature branch implements user
-authentication only.
+FastAPI backend for UpTimeTracker.
 
 ## Requirements
 
 - Python 3.12+
 - PostgreSQL 16
 - Redis 7 (required for login rate limiting)
+
+## Node.js SDK
+
+Install the SDK in a Node.js application:
+
+```sh
+npm install uptime-tracker-sdk
+```
+
+The SDK requires Node.js 18 or newer, an UpTimeTracker API URL, and an API key
+with the `sdk:write` scope. See the [Node.js SDK guide](npm/uptime-tracker-sdk/README.md)
+for configuration, integration examples, and troubleshooting.
 
 ## Run with Docker Compose
 

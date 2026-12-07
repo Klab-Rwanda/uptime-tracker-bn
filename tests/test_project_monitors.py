@@ -191,6 +191,7 @@ async def test_one_monitor_per_selected_type(world):
     # The server generates the heartbeat token and returns it once created
     push = made["push"]
     assert len(push["push_token"]) >= 40 and push["push_path"] == f"/v1/push/{push['push_token']}"
+    assert push["heartbeat_url"] == f"http://test{push['push_path']}"
     assert all(m["push_token"] is None for t, m in made.items() if t != "push")
 
 

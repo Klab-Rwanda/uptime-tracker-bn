@@ -98,6 +98,8 @@ async def enqueue_incident_alerts(
     silence alerts (see alerts_suppressed).
     """
     now = now or datetime.now(UTC)
+    if incident.monitor_id is None:
+        return 0
     monitor = await session.get(Monitor, incident.monitor_id)
     if monitor is None:
         return 0

@@ -106,6 +106,8 @@ async def test_create_push_monitor_returns_token(client: AsyncClient) -> None:
     assert data["type"] == "push"
     assert data["push_token"] is not None
     assert len(data["push_token"]) > 10
+    assert data["push_path"] == f"/v1/push/{data['push_token']}"
+    assert data["heartbeat_url"] == f"http://test{data['push_path']}"
 
 
 async def test_push_ping_records_heartbeat(client: AsyncClient) -> None:

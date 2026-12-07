@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser, scoped
@@ -13,6 +13,7 @@ from app.monitors.schemas import (
     MonitorCreate,
     MonitorEnvelope,
     MonitorListEnvelope,
+    MonitorResponse,
     MonitorStatsEnvelope,
     MonitorStatusEnvelope,
     MonitorStatusResponse,
@@ -43,6 +44,15 @@ async def _announce(monitor: Monitor, action: str) -> None:
             "is_active": monitor.is_active,
         },
     )
+
+
+def _monitor_response(http_request: Request, monitor: Monitor) -> MonitorResponse:
+    heartbeat_url = (
+        str(http_request.url_for("push_post", token=monitor.push_token))
+        if monitor.push_token
+        else None
+    )
+    return service.to_monitor_response(monitor, heartbeat_url=heartbeat_url)
 
 
 @router.get("/stats", response_model=MonitorStatsEnvelope)
@@ -84,6 +94,7 @@ async def create_monitor(
     request: MonitorCreate,
     current: MonitorsWrite,
     session: DatabaseSession,
+    http_request: Request,
 ) -> MonitorEnvelope:
     monitor = await service.create_monitor(
         session,
@@ -91,7 +102,7 @@ async def create_monitor(
         current=current,
     )
     await _announce(monitor, "created")
-    return MonitorEnvelope(data=service.to_monitor_response(monitor))
+    return MonitorEnvelope(data=_monitor_response(http_request, monitor))
 
 
 @router.post(
@@ -103,6 +114,7 @@ async def create_monitors_batch(
     request: MonitorBatchCreate,
     current: MonitorsWrite,
     session: DatabaseSession,
+    http_request: Request,
 ) -> MonitorBatchEnvelope:
     """Create one monitor per selected type for a project, in one transaction:
     if any of them is invalid, none is created. Targets come from the project's
@@ -111,7 +123,9 @@ async def create_monitors_batch(
     monitors = await service.create_monitors_batch(session, data=request, current=current)
     for monitor in monitors:
         await _announce(monitor, "created")
-    return MonitorBatchEnvelope(data=[service.to_monitor_response(m) for m in monitors])
+    return MonitorBatchEnvelope(
+        data=[_monitor_response(http_request, monitor) for monitor in monitors]
+    )
 
 
 @router.get("", response_model=MonitorListEnvelope)
@@ -119,6 +133,7 @@ async def list_monitors(
     organization_id: Annotated[UUID, Query(description="Organization ID to filter monitors")],
     current: MonitorsRead,
     session: DatabaseSession,
+    http_request: Request,
     project_id: Annotated[UUID | None, Query(description="Project ID to filter monitors")] = None,
     status: Annotated[str | None, Query(description="Status to filter monitors (e.g. pending, up, down, paused)")] = None,
     type: Annotated[str | None, Query(description="Monitor type to filter (e.g. http, tcp, dns, push)")] = None,
@@ -132,7 +147,7 @@ async def list_monitors(
         current=current,
     )
     return MonitorListEnvelope(
-        data=[service.to_monitor_response(m) for m in monitors]
+        data=[_monitor_response(http_request, monitor) for monitor in monitors]
     )
 
 
@@ -141,13 +156,14 @@ async def get_monitor(
     monitor_id: UUID,
     current: MonitorsRead,
     session: DatabaseSession,
+    http_request: Request,
 ) -> MonitorEnvelope:
     monitor = await service.get_monitor(
         session,
         monitor_id=monitor_id,
         current=current,
     )
-    return MonitorEnvelope(data=service.to_monitor_response(monitor))
+    return MonitorEnvelope(data=_monitor_response(http_request, monitor))
 
 
 @router.patch("/{monitor_id}", response_model=MonitorEnvelope)
@@ -156,6 +172,7 @@ async def update_monitor(
     request: MonitorUpdate,
     current: MonitorsWrite,
     session: DatabaseSession,
+    http_request: Request,
 ) -> MonitorEnvelope:
     monitor = await service.update_monitor(
         session,
@@ -164,7 +181,7 @@ async def update_monitor(
         current=current,
     )
     await _announce(monitor, "updated")
-    return MonitorEnvelope(data=service.to_monitor_response(monitor))
+    return MonitorEnvelope(data=_monitor_response(http_request, monitor))
 
 
 @router.delete("/{monitor_id}", status_code=status.HTTP_204_NO_CONTENT)
