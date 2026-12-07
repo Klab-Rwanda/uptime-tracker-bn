@@ -413,3 +413,47 @@ async def test_only_owner_can_manage_collaborators_and_members_can_leave(
         headers=bearer(owner_tokens),
     )
     assert get_org.status_code == 404
+
+
+async def test_the_admin_role_cannot_be_invited(client: AsyncClient) -> None:
+    owner_tokens, _ = await create_account(client, "owner-roles@example.com")
+    await create_account(client, "guest-roles@example.com")
+    created = await client.post(
+        "/v1/organizations", json={"name": "Roles Org"}, headers=bearer(owner_tokens)
+    )
+    org_id = created.json()["data"]["id"]
+    url = f"/v1/organizations/{org_id}/invitations"
+    for role in ("admin", "owner"):
+        resp = await client.post(
+            url, json={"email": "guest-roles@example.com", "role": role}, headers=bearer(owner_tokens)
+        )
+        assert resp.status_code == 422
+    ok = await client.post(
+        url, json={"email": "guest-roles@example.com", "role": "viewer"}, headers=bearer(owner_tokens)
+    )
+    assert ok.status_code == 201
+
+
+async def test_a_new_organization_gets_an_email_channel_for_its_owner(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cryptography.fernet import Fernet
+
+    from app.notification_channels.crypto import get_cipher
+
+    monkeypatch.setenv("CHANNEL_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    get_settings.cache_clear()
+    get_cipher.cache_clear()
+    owner_tokens, _ = await create_account(client, "owner-channel@example.com")
+    created = await client.post(
+        "/v1/organizations", json={"name": "Channel Org"}, headers=bearer(owner_tokens)
+    )
+    org_id = created.json()["data"]["id"]
+    listed = await client.get(
+        f"/v1/notification-channels?organization_id={org_id}", headers=bearer(owner_tokens)
+    )
+    channels = listed.json()["data"]
+    assert [(c["type"], c["config_summary"]["recipients"]) for c in channels] == [
+        ("email", ["owner-channel@example.com"])
+    ]
+    get_cipher.cache_clear()
