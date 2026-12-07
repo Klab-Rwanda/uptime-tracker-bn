@@ -71,7 +71,6 @@ DELIVERY_LAST_RUN = Gauge(
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-      
         if request.url.path == "/metrics":
             return await call_next(request)
 
@@ -82,8 +81,6 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             status = response.status_code
             return response
         finally:
-          
-          
             route = request.scope.get("route")
             path = getattr(route, "path", "unmatched")
             elapsed = time.perf_counter() - start
@@ -108,7 +105,6 @@ def _token_matches(header: str, token: str) -> bool:
 async def metrics_endpoint(request: Request) -> Response:
     token = get_settings().metrics_token.get_secret_value()
     if token and not _token_matches(request.headers.get("authorization", ""), token):
-      
         return Response(status_code=401, headers={"WWW-Authenticate": 'Bearer realm="metrics"'})
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 

@@ -14,6 +14,7 @@ from app.notification_channels.dependencies import get_channel_cipher
 from app.util.config import get_settings
 from app.util.database import Base, get_db_session
 from app.util.redis import get_redis_client
+from tests.helpers.projects import default_project
 
 pytestmark = pytest.mark.asyncio
 
@@ -96,7 +97,8 @@ async def test_create_push_monitor_returns_token(client: AsyncClient) -> None:
 
     monitor_resp = await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "Cron Job", "type": "push"},
+        json={"organization_id": org_id, "name": "Cron Job", "type": "push",
+              "project_id": await default_project(client, org_id, headers)},
         headers=headers,
     )
     assert monitor_resp.status_code == 201
@@ -119,7 +121,8 @@ async def test_push_ping_records_heartbeat(client: AsyncClient) -> None:
 
     monitor_resp = await client.post(
         "/v1/monitors",
-        json={"organization_id": org_id, "name": "Worker Heartbeat", "type": "push"},
+        json={"organization_id": org_id, "name": "Worker Heartbeat", "type": "push",
+              "project_id": await default_project(client, org_id, headers)},
         headers=headers,
     )
     push_token = monitor_resp.json()["data"]["push_token"]
