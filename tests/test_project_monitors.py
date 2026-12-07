@@ -270,3 +270,68 @@ async def test_created_monitors_are_due_immediately(world):
     async with world["sessions"]() as s:
         m = await s.get(Monitor, UUID(resp.json()["data"][0]["id"]))
         assert (m.is_active, m.current_status) == (True, "pending")
+
+
+async def test_deleting_a_project_deletes_its_monitors(world):
+    p = await project(world)
+    other = await project(world)
+    await batch(world, p["id"], [{"type": "https"}, {"type": "dns"}])
+    await batch(world, other["id"], [{"type": "dns"}])
+    assert await monitor_count(world) == 3
+    resp = await world["client"].delete(f"/v1/projects/{p['id']}", headers=bearer(world["owner"]))
+    assert resp.status_code == 204
+    assert await monitor_count(world) == 1
+
+
+@pytest.mark.parametrize(
+    ("host", "target"),
+    [
+        ("10.0.0.5", "10.0.0.5:5432"),
+        ("db.internal", "db.internal:5432"),
+        ("2001:db8::1", "[2001:db8::1]:5432"),
+    ],
+)
+async def test_a_tcp_monitor_can_use_an_ip_address(world, host, target):
+    p = await project(world)
+    resp = await create_one(world, {"project_id": p["id"], "name": "DB", "type": "tcp", "port": 5432, "host": host})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["data"]["target"] == target
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"type": "tcp", "port": 5432, "host": "not a host"},
+        {"type": "tcp", "host": "10.0.0.5"},
+        {"type": "dns", "host": "10.0.0.5"},
+    ],
+)
+async def test_a_bad_host_is_refused(world, body):
+    p = await project(world)
+    resp = await create_one(world, {"project_id": p["id"], "name": "DB", **body})
+    assert resp.status_code == 422
+
+
+async def test_a_batch_tcp_monitor_can_use_an_ip_address(world):
+    p = await project(world)
+    resp = await batch(world, p["id"], [{"type": "tcp", "port": 22, "host": "10.0.0.5"}])
+    assert resp.json()["data"][0]["target"] == "10.0.0.5:22"
+
+
+async def test_a_monitor_without_channels_uses_the_organization_email_channel(world):
+    from app.notification_channels.models import NotificationChannel
+
+    async with world["sessions"]() as s:
+        channel = NotificationChannel(
+            organization_id=UUID(world["org_id"]), name="Email", channel_type="email", config_encrypted="x"
+        )
+        s.add(channel)
+        await s.commit()
+        channel_id = str(channel.id)
+    p = await project(world)
+    resp = await create_one(world, {"project_id": p["id"], "name": "Site", "type": "dns"})
+    assert resp.json()["data"]["notification_channel_ids"] == [channel_id]
+    chosen = await create_one(
+        world, {"project_id": p["id"], "name": "Other", "type": "dns", "notification_channel_ids": []}
+    )
+    assert chosen.json()["data"]["notification_channel_ids"] == []

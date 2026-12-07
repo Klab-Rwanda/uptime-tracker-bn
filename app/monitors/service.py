@@ -21,6 +21,7 @@ from app.monitors.schemas import (
     MonitorUpdate,
     check_target,
 )
+from app.notification_channels.defaults import default_channel_ids
 from app.notification_channels.service import validate_channel_ids
 from app.organizations.service import _get_org_membership
 from app.projects.models import Project
@@ -142,7 +143,7 @@ async def _build_monitor(
             channel_ids=data.notification_channel_ids,
         )
         if data.notification_channel_ids is not None
-        else None
+        else await default_channel_ids(session, data.organization_id)
     )
     return Monitor(
         organization_id=data.organization_id,
@@ -211,12 +212,13 @@ async def create_monitors_batch(
         label = f"TCP {item.port}" if item.type == "tcp" else BATCH_LABELS[item.type]
         try:
             single = MonitorCreate(
-                **item.model_dump(exclude={"type", "name", "port"}),
+                **item.model_dump(exclude={"type", "name", "port", "host"}),
                 organization_id=data.organization_id,
                 project_id=data.project_id,
                 name=item.name or f"{project.name} {label}",
                 type=item.type,
                 port=item.port,
+                host=item.host,
             )
         except ValidationError as exc:
             message = exc.errors()[0]["msg"]
