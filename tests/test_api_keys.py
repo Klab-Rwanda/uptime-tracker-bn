@@ -98,7 +98,8 @@ def bearer(tokens: dict[str, str] | str) -> dict[str, str]:
 
 async def test_api_keys_lifecycle_and_authentication(client: AsyncClient) -> None:
     owner_tokens = await create_account(client, "key_owner@example.com")
-    member_tokens = await create_account(client, "key_member@example.com")
+    viewer_tokens = await create_account(client, "key_viewer@example.com")
+    editor_tokens = await create_account(client, "key_editor@example.com")
 
     # Create Org
     org_resp = await client.post(
@@ -109,23 +110,49 @@ async def test_api_keys_lifecycle_and_authentication(client: AsyncClient) -> Non
     assert org_resp.status_code == 201
     org_id = org_resp.json()["data"]["id"]
 
-    # Invite regular member
-    await client.post(
-        f"/v1/organizations/{org_id}/invitations",
-        json={"email": "key_member@example.com", "role": "member"},
-        headers=bearer(owner_tokens),
-    )
-    msg = next(m for m in reversed(sent_emails) if m[0] == "invite" and m[1] == "key_member@example.com")
-    token = msg[2]["invite_url"].split("#token=")[1]
-    await client.post("/v1/invitations/accept", json={"token": token}, headers=bearer(member_tokens))
+    for email, role, tokens in (
+        ("key_viewer@example.com", "viewer", viewer_tokens),
+        ("key_editor@example.com", "editor", editor_tokens),
+    ):
+        await client.post(
+            f"/v1/organizations/{org_id}/invitations",
+            json={"email": email, "role": role},
+            headers=bearer(owner_tokens),
+        )
+        msg = next(m for m in reversed(sent_emails) if m[0] == "invite" and m[1] == email)
+        token = msg[2]["invite_url"].split("#token=")[1]
+        accepted = await client.post(
+            "/v1/invitations/accept",
+            json={"token": token},
+            headers=bearer(tokens),
+        )
+        assert accepted.status_code == 200
 
-    # Member cannot create API keys (403)
-    member_create = await client.post(
+    # Viewers cannot create API keys.
+    viewer_create = await client.post(
         "/v1/api-keys",
-        json={"organization_id": org_id, "name": "Member Key"},
-        headers=bearer(member_tokens),
+        json={"organization_id": org_id, "name": "Viewer Key"},
+        headers=bearer(viewer_tokens),
     )
-    assert member_create.status_code == 403
+    assert viewer_create.status_code == 403
+
+    # Editors have the same API key management access as administrators.
+    editor_create = await client.post(
+        "/v1/api-keys",
+        json={
+            "organization_id": org_id,
+            "name": "Editor Key",
+            "scopes": ["monitors:read"],
+        },
+        headers=bearer(editor_tokens),
+    )
+    assert editor_create.status_code == 201
+    editor_key_id = editor_create.json()["data"]["id"]
+    editor_revoke = await client.delete(
+        f"/v1/api-keys/{editor_key_id}",
+        headers=bearer(editor_tokens),
+    )
+    assert editor_revoke.status_code == 204
 
     # Owner creates API key
     create_resp = await client.post(
@@ -162,12 +189,12 @@ async def test_api_keys_lifecycle_and_authentication(client: AsyncClient) -> Non
     )
     assert monitors_resp.status_code == 200
 
-    # Member cannot revoke key
-    member_revoke = await client.delete(
+    # Viewers cannot revoke keys.
+    viewer_revoke = await client.delete(
         f"/v1/api-keys/{key_id}",
-        headers=bearer(member_tokens),
+        headers=bearer(viewer_tokens),
     )
-    assert member_revoke.status_code == 403
+    assert viewer_revoke.status_code == 403
 
     # Owner revokes key
     owner_revoke = await client.delete(
