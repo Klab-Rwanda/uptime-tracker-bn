@@ -31,6 +31,8 @@ from app.organizations.schemas import (
     OrganizationListEnvelope,
     OrganizationResponse,
     OrganizationUpdate,
+    PendingInvitationListEnvelope,
+    PendingInvitationResponse,
     TransferOwnershipRequest,
 )
 from app.util.database import get_db_session
@@ -84,6 +86,7 @@ def _organization_response(
 def _invitation_response(
     invitation: OrganizationInvitation,
     invitation_status: str,
+    email_delivery_status: str | None = None,
 ) -> InvitationResponse:
     return InvitationResponse(
         id=invitation.id,
@@ -93,6 +96,60 @@ def _invitation_response(
         status=invitation_status,
         expires_at=invitation.expires_at,
         created_at=invitation.created_at,
+        email_delivery_status=email_delivery_status,
+    )
+
+
+def _pending_invitation_response(
+    invitation: OrganizationInvitation,
+    organization_name: str,
+    inviter_name: str,
+) -> PendingInvitationResponse:
+    return PendingInvitationResponse(
+        id=invitation.id,
+        organization_id=invitation.organization_id,
+        organization_name=organization_name,
+        inviter_name=inviter_name,
+        role=invitation.role,
+        expires_at=invitation.expires_at,
+        created_at=invitation.created_at,
+    )
+
+
+@invitations_router.get("", response_model=PendingInvitationListEnvelope)
+async def list_my_pending_invitations(
+    current: UserLogin,
+    session: DatabaseSession,
+) -> PendingInvitationListEnvelope:
+    invitations = await service.list_pending_invitations(session, current=current)
+    return PendingInvitationListEnvelope(
+        data=[
+            _pending_invitation_response(invitation, organization_name, inviter_name)
+            for invitation, organization_name, inviter_name in invitations
+        ]
+    )
+
+
+@invitations_router.post(
+    "/{invitation_id}/accept",
+    response_model=AcceptInvitationEnvelope,
+)
+async def accept_invitation_from_dashboard(
+    invitation_id: UUID,
+    current: UserLogin,
+    session: DatabaseSession,
+) -> AcceptInvitationEnvelope:
+    organization, role = await service.accept_invitation_by_id(
+        session,
+        invitation_id=invitation_id,
+        current=current,
+    )
+    return AcceptInvitationEnvelope(
+        data=AcceptInvitationResponse(
+            organization_id=organization.id,
+            organization_name=organization.name,
+            role=role,
+        )
     )
 
 
@@ -250,7 +307,7 @@ async def invite_member(
     current: UserLogin,
     session: DatabaseSession,
 ) -> InvitationEnvelope:
-    invitation, invitation_status = await service.create_invitation(
+    invitation, invitation_status, email_delivery_status = await service.create_invitation(
         session,
         organization_id=organization_id,
         recipient_email=request.email,
@@ -258,7 +315,9 @@ async def invite_member(
         current=current,
     )
     return InvitationEnvelope(
-        data=_invitation_response(invitation, invitation_status)
+        data=_invitation_response(
+            invitation, invitation_status, email_delivery_status
+        )
     )
 
 
@@ -309,7 +368,7 @@ async def create_invitation(
     current: UserLogin,
     session: DatabaseSession,
 ) -> InvitationEnvelope:
-    invitation, invitation_status = await service.create_invitation(
+    invitation, invitation_status, email_delivery_status = await service.create_invitation(
         session,
         organization_id=organization_id,
         recipient_email=request.email,
@@ -317,7 +376,32 @@ async def create_invitation(
         current=current,
     )
     return InvitationEnvelope(
-        data=_invitation_response(invitation, invitation_status)
+        data=_invitation_response(
+            invitation, invitation_status, email_delivery_status
+        )
+    )
+
+
+@router.post(
+    "/{organization_id}/invitations/{invitation_id}/resend",
+    response_model=InvitationEnvelope,
+)
+async def resend_invitation(
+    organization_id: UUID,
+    invitation_id: UUID,
+    current: UserLogin,
+    session: DatabaseSession,
+) -> InvitationEnvelope:
+    invitation, invitation_status, email_delivery_status = await service.resend_invitation(
+        session,
+        organization_id=organization_id,
+        invitation_id=invitation_id,
+        current=current,
+    )
+    return InvitationEnvelope(
+        data=_invitation_response(
+            invitation, invitation_status, email_delivery_status
+        )
     )
 
 

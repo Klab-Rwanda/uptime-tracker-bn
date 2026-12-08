@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -86,7 +87,7 @@ class InvitationCreate(BaseModel):
     @classmethod
     def normalize_role(cls, value: str) -> str:
         cleaned = value.strip().lower()
-        if cleaned not in ("editor", "viewer", "member"):
+        if cleaned not in ("editor", "viewer"):
             raise ValueError("Invalid role")
         return cleaned
 
@@ -99,6 +100,17 @@ class InvitationResponse(BaseModel):
     status: str
     expires_at: datetime
     created_at: datetime
+    email_delivery_status: Literal["sent", "failed"] | None = None
+
+
+class PendingInvitationResponse(BaseModel):
+    id: UUID
+    organization_id: UUID
+    organization_name: str
+    inviter_name: str
+    role: str
+    expires_at: datetime
+    created_at: datetime
 
 
 class InvitationEnvelope(BaseModel):
@@ -107,6 +119,10 @@ class InvitationEnvelope(BaseModel):
 
 class InvitationListEnvelope(BaseModel):
     data: list[InvitationResponse]
+
+
+class PendingInvitationListEnvelope(BaseModel):
+    data: list[PendingInvitationResponse]
 
 
 class AcceptInvitationRequest(BaseModel):

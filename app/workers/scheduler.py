@@ -12,7 +12,7 @@ from app.workers.check_worker import run_due_monitors
 
 logger = logging.getLogger(__name__)
 
-POLL_INTERVAL_SECONDS = 30
+POLL_INTERVAL_SECONDS = 10
 SCHEDULER_LOCK_KEY = "scheduler:lock"
 SCHEDULER_LOCK_TTL_MS = 25_000
 

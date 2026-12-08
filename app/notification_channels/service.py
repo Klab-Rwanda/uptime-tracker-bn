@@ -37,7 +37,7 @@ from app.util.config import get_settings
 logger = logging.getLogger(__name__)
 
 WRITE_ROLES = ("owner", "admin", "editor")
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 
 # API keys need these scopes; user logins are limited by their role instead
 READ_SCOPE = "notification_channels:read"
@@ -361,7 +361,7 @@ async def delete_channel(
         organization_id=channel.organization_id,
         user_id=current.user.id,
         roles=ADMIN_ROLES,
-        message="An owner or administrator role is required to delete a notification channel",
+        message="An editor role or higher is required to delete a notification channel",
     )
     # monitors.notification_channel_ids is a JSON list without a foreign key, so
     # remove the deleted channel from this organization's monitors ourselves

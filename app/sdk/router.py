@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.api_key_access import require_scope
 from app.auth.dependencies import AuthenticatedUser, get_current_auth
 from app.auth.errors import APIError
+from app.incidents.dependencies import get_alert_store
 from app.projects.models import Project
 from app.sdk import service
 from app.sdk.schemas import (
@@ -15,12 +16,14 @@ from app.sdk.schemas import (
     SDKEventBatchRequest,
     SDKEventResponse,
 )
+from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
 
 router = APIRouter(prefix="/v1/sdk", tags=["sdk"])
 
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthenticatedUser, Depends(get_current_auth)]
+AlertStore = Annotated[DeliveryStore, Depends(get_alert_store)]
 
 
 @router.post(
@@ -32,6 +35,7 @@ async def ingest_sdk_events(
     request: SDKEventBatchRequest,
     current: CurrentAuth,
     session: DatabaseSession,
+    alerts: AlertStore,
 ) -> SDKEventBatchEnvelope:
     if current.api_key is None:
         raise APIError(
@@ -69,6 +73,7 @@ async def ingest_sdk_events(
             feature=event.feature,
             context=event.context,
             timestamp=event.timestamp,
+            alerts=alerts,
         )
         results.append(SDKEventResponse(**result))
 

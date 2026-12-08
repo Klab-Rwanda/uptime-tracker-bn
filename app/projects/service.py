@@ -10,7 +10,7 @@ from app.organizations.service import _get_org_membership
 from app.projects.models import Project
 
 WRITE_ROLES = ("owner", "admin", "editor")
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 
 
 async def create_project(
@@ -161,7 +161,7 @@ async def delete_project(
         raise APIError(
             403,
             "forbidden",
-            "An owner or administrator role is required to delete a project",
+            "An editor role or higher is required to delete a project",
         )
 
     monitors = await session.scalars(select(Monitor).where(Monitor.project_id == project_id))

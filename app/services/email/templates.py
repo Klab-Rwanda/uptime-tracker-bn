@@ -138,6 +138,27 @@ def render_incident_resolved(ctx: IncidentEmailContext) -> RenderedEmail:
     )
 
 
+def render_maintenance_scheduled(
+    *,
+    name: str,
+    starts_at: datetime,
+    ends_at: datetime,
+    monitor_count: int,
+) -> RenderedEmail:
+    safe_name = _one_line(name)
+    return _build(
+        subject=f"[MAINTENANCE] {safe_name} is scheduled",
+        heading=f"Scheduled maintenance: {safe_name}",
+        color="#d97706",
+        rows=[
+            ("Starts", _fmt_time(starts_at)),
+            ("Ends", _fmt_time(ends_at)),
+            ("Affected monitors", str(monitor_count)),
+        ],
+        status_page_url=None,
+    )
+
+
 def render_channel_test(channel_name: str, sent_at: datetime) -> RenderedEmail:
     """The message sent by "Test this channel": proves alerts can reach you."""
     name = _one_line(channel_name)

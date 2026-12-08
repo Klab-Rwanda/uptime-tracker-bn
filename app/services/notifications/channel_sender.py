@@ -10,15 +10,21 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.models import User
 from app.notification_channels.crypto import ChannelCipher, ChannelCryptoError
+from app.notification_channels.defaults import DEFAULT_EMAIL_CHANNEL_NAME
 from app.notification_channels.models import NotificationChannel
+from app.organizations.models import OrganizationMembership
 from app.services.email.base import EmailMessage, EmailProvider
 from app.services.email.templates import (
     IncidentEmailContext,
+    RenderedEmail,
     render_incident_opened,
     render_incident_resolved,
+    render_maintenance_scheduled,
 )
 from app.services.notifications.delivery import DeliveryRecord
 from app.services.notifications.retry import PermanentDeliveryError
@@ -38,6 +44,7 @@ WEBHOOK_FIELDS = (
     "started_at",
     "resolved_at",
 )
+MAX_EMAIL_RECIPIENTS = 50
 
 
 def _parse_time(value: object) -> datetime | None:
@@ -75,7 +82,7 @@ class ChannelDeliverySender:
             raise PermanentDeliveryError("Notification channel configuration can't be read") from exc
 
         if channel.channel_type == "email":
-            return await self._send_email(record, config)
+            return await self._send_email(record, config, channel)
         if channel.channel_type == "webhook":
             return await self._send_webhook(record, config)
         if channel.channel_type == "slack":
@@ -93,14 +100,67 @@ class ChannelDeliverySender:
             raise PermanentDeliveryError("Notification channel not found")
         return channel
 
-    async def _send_email(self, record: DeliveryRecord, config: dict[str, Any]) -> str | None:
-        if self._email is None:
+    async def _send_email(
+        self,
+        record: DeliveryRecord,
+        config: dict[str, Any],
+        channel: NotificationChannel,
+    ) -> str | None:
+        email_provider = self._email
+        if email_provider is None:
             raise PermanentDeliveryError("Email delivery is not configured")
         recipients = config.get("recipients")
         if not isinstance(recipients, list) or not recipients:
             raise PermanentDeliveryError("Email channel has no recipients")
 
         payload = record.payload
+        if channel.name == DEFAULT_EMAIL_CHANNEL_NAME:
+            async with self._sessions() as session:
+                recipients = list(
+                    (
+                        await session.scalars(
+                            select(User.email)
+                            .join(
+                                OrganizationMembership,
+                                OrganizationMembership.user_id == User.id,
+                            )
+                            .where(
+                                OrganizationMembership.organization_id
+                                == channel.organization_id,
+                                User.is_active.is_(True),
+                                User.is_email_verified.is_(True),
+                            )
+                            .order_by(User.email)
+                        )
+                    ).all()
+                )
+            if not recipients:
+                raise PermanentDeliveryError(
+                    "The organization has no active verified email recipients"
+                )
+
+        if payload.get("event") == "maintenance.scheduled":
+            starts_at = _parse_time(payload.get("starts_at"))
+            ends_at = _parse_time(payload.get("ends_at"))
+            name = payload.get("name")
+            monitor_count = payload.get("monitor_count")
+            if (
+                starts_at is None
+                or ends_at is None
+                or not isinstance(name, str)
+                or not isinstance(monitor_count, int)
+            ):
+                raise PermanentDeliveryError("Maintenance payload is incomplete")
+            mail = render_maintenance_scheduled(
+                name=name,
+                starts_at=starts_at,
+                ends_at=ends_at,
+                monitor_count=monitor_count,
+            )
+            return await self._send_email_batches(
+                record, recipients, mail, email_provider
+            )
+
         started_at = _parse_time(payload.get("started_at"))
         if started_at is None:
             raise PermanentDeliveryError("Alert payload is incomplete")
@@ -117,16 +177,34 @@ class ChannelDeliverySender:
             if payload.get("event") == "resolved"
             else render_incident_opened(context)
         )
-        result = await self._email.send(
-            EmailMessage(
-                to=[str(address) for address in recipients],
-                subject=mail.subject,
-                html=mail.html,
-                text=mail.text,
-                idempotency_key=record.idempotency_key,
+        return await self._send_email_batches(record, recipients, mail, email_provider)
+
+    async def _send_email_batches(
+        self,
+        record: DeliveryRecord,
+        recipients: list[Any],
+        mail: RenderedEmail,
+        email_provider: EmailProvider,
+    ) -> str | None:
+        message_ids: list[str] = []
+        addresses = [str(address) for address in recipients]
+        starts = list(range(0, len(addresses), MAX_EMAIL_RECIPIENTS))
+        for batch_number, start in enumerate(starts, start=1):
+            idempotency_key = record.idempotency_key
+            if len(starts) > 1:
+                idempotency_key = f"{idempotency_key}:batch:{batch_number}"
+            result = await email_provider.send(
+                EmailMessage(
+                    to=addresses[start : start + MAX_EMAIL_RECIPIENTS],
+                    subject=mail.subject,
+                    html=mail.html,
+                    text=mail.text,
+                    idempotency_key=idempotency_key,
+                )
             )
-        )
-        return result.message_id
+            if result.message_id:
+                message_ids.append(result.message_id)
+        return ",".join(message_ids) or None
 
     async def _send_webhook(self, record: DeliveryRecord, config: dict[str, Any]) -> str | None:
         if self._webhook is None:

@@ -347,11 +347,10 @@ async def test_viewer_cannot_update(client, org):
 # --- delete ---------------------------------------------------------------------
 
 
-async def test_only_owner_or_admin_can_delete(client, org):
+async def test_editor_can_delete_channel(client, org):
     channel = await create_channel(client, org)
     url = f"/v1/notification-channels/{channel['id']}"
-    assert (await client.delete(url, headers=bearer(org["editor"]))).status_code == 403
-    assert (await client.delete(url, headers=bearer(org["owner"]))).status_code == 204
+    assert (await client.delete(url, headers=bearer(org["editor"]))).status_code == 204
     assert (await client.delete(url, headers=bearer(org["owner"]))).status_code == 404
 
 

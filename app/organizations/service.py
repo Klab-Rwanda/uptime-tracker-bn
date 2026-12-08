@@ -24,8 +24,6 @@ from app.util.config import get_settings
 OWNER_ROLE = "owner"
 ADMIN_ROLE = "admin"
 EDITOR_ROLE = "editor"
-VIEWER_ROLE = "viewer"
-MEMBER_ROLE = "member"
 
 INVITATION_TTL = timedelta(hours=48)
 INVITATION_TOKEN_BYTES = 32
@@ -158,11 +156,11 @@ async def update_organization(
         organization_id=organization_id,
         user_id=current.user.id,
     )
-    if membership.role not in (OWNER_ROLE, ADMIN_ROLE):
+    if membership.role not in (OWNER_ROLE, ADMIN_ROLE, EDITOR_ROLE):
         raise APIError(
             403,
             "forbidden",
-            "Only an owner or administrator can update the organization",
+            "An editor role or higher is required to update the organization",
         )
     organization.name = name
     await session.commit()
@@ -325,7 +323,7 @@ async def create_invitation(
     recipient_email: str,
     role: str = EDITOR_ROLE,
     current: AuthenticatedUser,
-) -> tuple[OrganizationInvitation, str]:
+) -> tuple[OrganizationInvitation, str, str]:
     organization, inviter_membership = await _get_org_membership(
         session,
         organization_id=organization_id,
@@ -338,27 +336,20 @@ async def create_invitation(
             "Only an owner or administrator can invite collaborators",
         )
 
-    recipient = await session.scalar(
-        select(User).where(
-            User.email == recipient_email,
-            User.is_active.is_(True),
-            User.is_email_verified.is_(True),
-        )
+    recipient_id = await session.scalar(
+        select(User.id).where(User.email == recipient_email)
     )
-    if recipient is None:
-        raise APIError(
-            404,
-            "verified_account_required",
-            "An active account with a verified email is required before inviting a collaborator",
+    existing_membership = (
+        await session.scalar(
+            select(OrganizationMembership).where(
+                OrganizationMembership.organization_id == organization_id,
+                OrganizationMembership.user_id == recipient_id,
+            )
         )
-
-    existing_membership = await session.scalar(
-        select(OrganizationMembership).where(
-            OrganizationMembership.organization_id == organization_id,
-            OrganizationMembership.user_id == recipient.id,
-        )
+        if recipient_id is not None
+        else None
     )
-    if existing_membership is not None:
+    if existing_membership:
         raise APIError(
             409,
             "already_a_member",
@@ -381,6 +372,22 @@ async def create_invitation(
             "invitation_already_pending",
             "An invitation is already pending for this account",
         )
+
+    expired = await session.scalar(
+        select(OrganizationInvitation)
+        .where(
+            OrganizationInvitation.organization_id == organization_id,
+            OrganizationInvitation.email == recipient_email,
+            OrganizationInvitation.accepted_at.is_(None),
+            OrganizationInvitation.revoked_at.is_(None),
+            OrganizationInvitation.expires_at <= now,
+        )
+        .order_by(OrganizationInvitation.created_at.desc())
+        .limit(1)
+        .with_for_update()
+    )
+    if expired is not None:
+        expired.revoked_at = now
 
     org_window_start = now - timedelta(hours=1)
     org_invitation_count = await session.scalar(
@@ -426,19 +433,40 @@ async def create_invitation(
     await session.commit()
     await session.refresh(invitation)
 
-    settings = get_settings()
+    recipient = await session.get(User, recipient_id) if recipient_id is not None else None
+    email_delivery_status = await _send_invitation_email(
+        invitation,
+        organization,
+        recipient_email=recipient_email,
+        recipient_name=recipient.full_name if recipient is not None else "",
+        inviter_name=current.user.full_name,
+        token=token,
+    )
+    return invitation, "pending", email_delivery_status
+
+
+async def _send_invitation_email(
+    invitation: OrganizationInvitation,
+    organization: Organization,
+    *,
+    recipient_email: str,
+    recipient_name: str,
+    inviter_name: str,
+    token: str,
+) -> str:
     invite_url = (
-        f"{settings.app_frontend_url.rstrip('/')}/invitations/accept#token={quote(token)}"
+        f"{get_settings().app_frontend_url.rstrip('/')}/invitations/accept"
+        f"#token={quote(token)}"
     )
     try:
         await send_email(
             "invite",
             recipient=recipient_email,
             parameters={
-                "to_name": recipient.full_name,
-                "inviter_name": current.user.full_name,
+                "to_name": recipient_name,
+                "inviter_name": inviter_name,
                 "organization_name": organization.name,
-                "role": role,
+                "role": invitation.role,
                 "invite_url": invite_url,
             },
         )
@@ -448,8 +476,90 @@ async def create_invitation(
             invitation.id,
             error,
         )
+        return "failed"
+    return "sent"
 
-    return invitation, "pending"
+
+async def resend_invitation(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    invitation_id: UUID,
+    current: AuthenticatedUser,
+) -> tuple[OrganizationInvitation, str, str]:
+    _, membership = await _get_org_membership(
+        session,
+        organization_id=organization_id,
+        user_id=current.user.id,
+    )
+    if membership.role not in (OWNER_ROLE, ADMIN_ROLE):
+        raise APIError(
+            403,
+            "forbidden",
+            "Only an owner or administrator can resend invitations",
+        )
+
+    invitation = await session.scalar(
+        select(OrganizationInvitation)
+        .where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.organization_id == organization_id,
+        )
+        .with_for_update()
+    )
+    if invitation is None:
+        raise APIError(404, "invitation_not_found", "Invitation not found")
+    if invitation.accepted_at is not None or invitation.revoked_at is not None:
+        raise APIError(
+            400,
+            "invalid_invitation_state",
+            "Only pending or expired invitations can be resent",
+        )
+
+    organization = await session.get(Organization, organization_id)
+    if organization is None:
+        raise APIError(404, "organization_not_found", "Organization not found")
+
+    token = secrets.token_urlsafe(INVITATION_TOKEN_BYTES)
+    invitation.token_hash = hashlib.sha256(token.encode("utf-8")).digest()
+    invitation.expires_at = datetime.now(UTC) + INVITATION_TTL
+    await session.commit()
+    await session.refresh(invitation)
+
+    recipient = await session.scalar(select(User).where(User.email == invitation.email))
+    delivery_status = await _send_invitation_email(
+        invitation,
+        organization,
+        recipient_email=invitation.email,
+        recipient_name=recipient.full_name if recipient is not None else "",
+        inviter_name=current.user.full_name,
+        token=token,
+    )
+    return invitation, "pending", delivery_status
+
+
+async def list_pending_invitations(
+    session: AsyncSession,
+    *,
+    current: AuthenticatedUser,
+) -> list[tuple[OrganizationInvitation, str, str]]:
+    now = datetime.now(UTC)
+    rows = await session.execute(
+        select(OrganizationInvitation, Organization.name, User.full_name)
+        .join(Organization, Organization.id == OrganizationInvitation.organization_id)
+        .join(User, User.id == OrganizationInvitation.invited_by_user_id)
+        .where(
+            OrganizationInvitation.email == current.user.email,
+            OrganizationInvitation.accepted_at.is_(None),
+            OrganizationInvitation.revoked_at.is_(None),
+            OrganizationInvitation.expires_at > now,
+        )
+        .order_by(OrganizationInvitation.created_at.desc())
+    )
+    return [
+        (invitation, organization_name, inviter_name)
+        for invitation, organization_name, inviter_name in rows.all()
+    ]
 
 
 async def list_invitations(
@@ -545,6 +655,35 @@ async def accept_invitation(
             "The invitation is invalid or expired",
         )
 
+    return await _accept_invitation_record(session, invitation, current)
+
+
+async def accept_invitation_by_id(
+    session: AsyncSession,
+    *,
+    invitation_id: UUID,
+    current: AuthenticatedUser,
+) -> tuple[Organization, str]:
+    invitation = await session.scalar(
+        select(OrganizationInvitation)
+        .where(
+            OrganizationInvitation.id == invitation_id,
+            OrganizationInvitation.email == current.user.email,
+            OrganizationInvitation.accepted_at.is_(None),
+            OrganizationInvitation.revoked_at.is_(None),
+        )
+        .with_for_update()
+    )
+    if invitation is None:
+        raise APIError(404, "invitation_not_found", "Invitation not found")
+    return await _accept_invitation_record(session, invitation, current)
+
+
+async def _accept_invitation_record(
+    session: AsyncSession,
+    invitation: OrganizationInvitation,
+    current: AuthenticatedUser,
+) -> tuple[Organization, str]:
     now = datetime.now(UTC)
     if _utc_datetime(invitation.expires_at) <= now:
         await session.commit()

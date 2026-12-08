@@ -213,11 +213,11 @@ async def test_the_request_id_links_an_entry_to_the_server_logs(world):
 # --- who can read ----------------------------------------------------------------------
 
 
-async def test_only_owners_and_admins_can_read(world):
+async def test_editors_can_read_audit_logs(world):
     await make_page(world)
     for who in ("owner", "admin"):
         assert len((await logs(world, who))["data"]) == 1
-    for who, status in (("editor", 403), ("viewer", 403), ("outsider", 404)):
+    for who, status in (("editor", 200), ("viewer", 403), ("outsider", 404)):
         resp = await world["client"].get(f"{URL}?organization_id={world['org_id']}", headers=bearer(world[who]))
         assert resp.status_code == status
 

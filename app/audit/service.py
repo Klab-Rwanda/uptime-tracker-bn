@@ -29,7 +29,7 @@ from app.organizations.service import _get_org_membership
 from app.util.logs import request_id_ctx
 
 READ_SCOPE = "audit_logs:read"
-READ_ROLES = ("owner", "admin")
+READ_ROLES = ("owner", "admin", "editor")
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 200
 
@@ -80,7 +80,7 @@ async def list_logs(
     )
     if membership.role not in READ_ROLES:
         raise APIError(
-            403, "forbidden", "An owner or administrator role is required to read audit logs"
+            403, "forbidden", "An editor role or higher is required to read audit logs"
         )
 
     stmt = (

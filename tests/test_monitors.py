@@ -356,19 +356,19 @@ async def test_monitor_rbac_and_tenant_isolation(client: AsyncClient) -> None:
     assert editor_update.json()["data"]["name"] == "API Service Updated"
     assert editor_update.json()["data"]["interval_seconds"] == 120
 
-    # Editor CANNOT delete monitor (403)
+    # Editor CAN delete monitor
     editor_delete = await client.delete(
         f"/v1/monitors/{monitor_id}",
         headers=bearer(data["editor"]),
     )
-    assert editor_delete.status_code == 403
+    assert editor_delete.status_code == 204
 
-    # Owner CAN delete monitor (204)
+    # The monitor is already deleted
     owner_delete = await client.delete(
         f"/v1/monitors/{monitor_id}",
         headers=bearer(data["owner"]),
     )
-    assert owner_delete.status_code == 204
+    assert owner_delete.status_code == 404
 
     # Confirm deleted
     confirm_del = await client.get(

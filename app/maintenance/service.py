@@ -18,12 +18,15 @@ from app.maintenance.schemas import (
 )
 from app.models.incident import Incident
 from app.models.monitor import Monitor
+from app.notification_channels.defaults import DEFAULT_EMAIL_CHANNEL_NAME
+from app.notification_channels.models import NotificationChannel
 from app.organizations.service import _get_org_membership
+from app.services.notifications.delivery import DeliveryStore
 
 READ_SCOPE = "maintenance:read"
 WRITE_SCOPE = "maintenance:write"
 WRITE_ROLES = ("owner", "admin", "editor")
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 DEFAULT_LIMIT = 100
 
 
@@ -173,6 +176,40 @@ async def create_window(
     return to_response(window, now)
 
 
+async def enqueue_scheduled_notice(
+    session: AsyncSession,
+    alerts: DeliveryStore,
+    window: MaintenanceWindowResponse,
+    *,
+    now: datetime | None = None,
+) -> int:
+    channel_id = await session.scalar(
+        select(NotificationChannel.id).where(
+            NotificationChannel.organization_id == window.organization_id,
+            NotificationChannel.channel_type == "email",
+            NotificationChannel.name == DEFAULT_EMAIL_CHANNEL_NAME,
+        )
+    )
+    if channel_id is None:
+        return 0
+
+    _, created = await alerts.create_if_absent(
+        idempotency_key=f"maintenance:{window.id}:scheduled:{channel_id}",
+        channel_id=str(channel_id),
+        payload={
+            "event": "maintenance.scheduled",
+            "organization_id": str(window.organization_id),
+            "maintenance_window_id": str(window.id),
+            "name": window.name,
+            "starts_at": as_utc(window.starts_at).isoformat().replace("+00:00", "Z"),
+            "ends_at": as_utc(window.ends_at).isoformat().replace("+00:00", "Z"),
+            "monitor_count": len(window.monitor_ids),
+        },
+        now=now or datetime.now(UTC),
+    )
+    return int(created)
+
+
 async def list_windows(
     session: AsyncSession,
     *,
@@ -262,7 +299,7 @@ async def delete_window(
         window_id,
         current,
         roles=ADMIN_ROLES,
-        message="An owner or administrator role is required to delete maintenance",
+        message="An editor role or higher is required to delete maintenance",
     )
     record(
         session,
