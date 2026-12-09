@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.auth.models import User
 from app.checks.result import CheckResult
 from app.incidents.alerts import (
     AlertEvent,
@@ -21,7 +22,7 @@ from app.maintenance.models import MaintenanceWindow, MaintenanceWindowMonitor
 from app.models.monitor import Monitor
 from app.notification_channels.crypto import ChannelCipher
 from app.notification_channels.models import NotificationChannel
-from app.organizations.models import Organization
+from app.organizations.models import Organization, OrganizationMembership
 from app.services.email.base import RetryableEmailError
 from app.services.email.fake import InMemoryEmailProvider
 from app.services.incident_rules import IncidentAction
@@ -280,6 +281,115 @@ async def test_resolved_alert_uses_the_resolved_email(sessions, store, world, fa
     assert mail.subject == "[RESOLVED] Customer API is back up"
     assert "1h 5m" in mail.text
     assert fakes["webhook"].sent[0][1].event_type == "incident.resolved"
+
+
+async def test_scheduled_maintenance_delivery_uses_email_channel(
+    store, world, fakes, sessions
+):
+    record, _ = await store.create_if_absent(
+        idempotency_key="test-maintenance-scheduled",
+        channel_id=str(world["email"]),
+        payload={
+            "event": "maintenance.scheduled",
+            "organization_id": str(world["org_a"]),
+            "name": "Database upgrade",
+            "starts_at": "2026-11-26T10:00:00Z",
+            "ends_at": "2026-11-26T12:00:00Z",
+            "monitor_count": 2,
+        },
+        now=T0,
+    )
+    await sender_for(sessions, fakes)(record)
+
+    mail = fakes["email"].sent[0]
+    assert mail.subject == "[MAINTENANCE] Database upgrade is scheduled"
+    assert "Starts: 2026-11-26 10:00:00 UTC" in mail.text
+    assert "Affected monitors: 2" in mail.text
+
+
+async def test_default_email_channel_expands_to_verified_organization_members(
+    sessions, store, world, fakes
+):
+    async with sessions() as session:
+        owner = User(
+            email="owner@acme.com",
+            password_hash="unused",
+            full_name="Owner",
+            is_active=True,
+            is_email_verified=True,
+        )
+        member = User(
+            email="member@acme.com",
+            password_hash="unused",
+            full_name="Member",
+            is_active=True,
+            is_email_verified=True,
+        )
+        inactive = User(
+            email="inactive@acme.com",
+            password_hash="unused",
+            full_name="Inactive",
+            is_active=False,
+            is_email_verified=True,
+        )
+        unverified = User(
+            email="unverified@acme.com",
+            password_hash="unused",
+            full_name="Unverified",
+            is_active=True,
+            is_email_verified=False,
+        )
+        additional_members = [
+            User(
+                email=f"member-{index}@acme.com",
+                password_hash="unused",
+                full_name=f"Member {index}",
+                is_active=True,
+                is_email_verified=True,
+            )
+            for index in range(51)
+        ]
+        session.add_all([owner, member, inactive, unverified, *additional_members])
+        await session.flush()
+        session.add_all(
+            [
+                OrganizationMembership(
+                    organization_id=world["org_a"], user_id=user.id, role="editor"
+                )
+                for user in (owner, member, inactive, unverified, *additional_members)
+            ]
+        )
+        channel = NotificationChannel(
+            organization_id=world["org_a"],
+            name="Email",
+            channel_type="email",
+            config_encrypted=CIPHER.encrypt({"recipients": ["stale-owner@acme.com"]}),
+            created_by_user_id=owner.id,
+        )
+        session.add(channel)
+        await session.commit()
+
+    record, _ = await store.create_if_absent(
+        idempotency_key="test-default-email-members",
+        channel_id=str(channel.id),
+        payload={
+            "event": "opened",
+            "organization_id": str(world["org_a"]),
+            "incident_id": str(uuid4()),
+            "monitor_name": "Customer API",
+            "target": "https://status.acme.com",
+            "started_at": "2026-11-26T09:00:00Z",
+        },
+        now=T0,
+    )
+    await sender_for(sessions, fakes)(record)
+
+    sent = fakes["email"].sent
+    assert [len(message.to) for message in sent] == [50, 3]
+    assert sorted(address for message in sent for address in message.to) == sorted(
+        ["member@acme.com", "owner@acme.com"]
+        + [f"member-{index}@acme.com" for index in range(51)]
+    )
 
 
 async def test_deleted_channel_fails_permanently(sessions, store, world, fakes):

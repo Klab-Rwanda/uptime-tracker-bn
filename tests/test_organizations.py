@@ -201,7 +201,7 @@ async def test_owner_can_invite_existing_verified_account_and_member_accepts(
     assert contract_invite.json()["data"]["email"] == "third_contract@example.com"
 
 
-async def test_invitation_requires_existing_active_verified_account(
+async def test_unregistered_recipient_can_accept_from_dashboard_after_signup(
     client: AsyncClient,
 ) -> None:
     owner_tokens, _ = await create_account(client, "owner2@example.com")
@@ -213,24 +213,114 @@ async def test_invitation_requires_existing_active_verified_account(
     )
     org_id = created.json()["data"]["id"]
 
-    # Inviting an email that doesn't exist returns 404 verified_account_required
-    missing = await client.post(
+    invitation_resp = await client.post(
         f"/v1/organizations/{org_id}/invitations",
         json={"email": "nonexistent@example.com"},
         headers=bearer(owner_tokens),
     )
-    assert missing.status_code == 404
-    assert missing.json()["error"]["code"] == "verified_account_required"
+    assert invitation_resp.status_code == 201
+    invitation = invitation_resp.json()["data"]
+    assert invitation["email_delivery_status"] == "sent"
 
-    # Inviting an unverified account also returns 404 verified_account_required
+    pending_before_signup = await client.get(
+        "/v1/invitations", headers=bearer(owner_tokens)
+    )
+    assert pending_before_signup.status_code == 200
+    assert pending_before_signup.json()["data"] == []
+
+    recipient_tokens, _ = await create_account(client, "nonexistent@example.com")
+    pending = await client.get(
+        "/v1/invitations", headers=bearer(recipient_tokens)
+    )
+    assert pending.status_code == 200
+    assert [item["id"] for item in pending.json()["data"]] == [invitation["id"]]
+    assert pending.json()["data"][0]["organization_name"] == "Test Org"
+
+    accepted = await client.post(
+        f"/v1/invitations/{invitation['id']}/accept",
+        headers=bearer(recipient_tokens),
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["data"]["organization_id"] == org_id
+
+    no_longer_pending = await client.get(
+        "/v1/invitations", headers=bearer(recipient_tokens)
+    )
+    assert no_longer_pending.json()["data"] == []
+
+
+async def test_invitation_delivery_failure_is_visible_and_resend_rotates_token(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner_tokens, _ = await create_account(client, "owner-delivery@example.com")
+    recipient_tokens, _ = await create_account(client, "recipient-delivery@example.com")
+    created = await client.post(
+        "/v1/organizations",
+        json={"name": "Delivery Org"},
+        headers=bearer(owner_tokens),
+    )
+    org_id = created.json()["data"]["id"]
+
+    async def fail_email(*args, **kwargs) -> None:
+        from app.notifications.brevo import EmailDeliveryError
+
+        raise EmailDeliveryError("provider unavailable")
+
+    monkeypatch.setattr("app.organizations.service.send_email", fail_email)
+    failed = await client.post(
+        f"/v1/organizations/{org_id}/invitations",
+        json={"email": "recipient-delivery@example.com"},
+        headers=bearer(owner_tokens),
+    )
+    assert failed.status_code == 201
+    invitation = failed.json()["data"]
+    assert invitation["email_delivery_status"] == "failed"
+
+    async def deliver_email(
+        kind: str, *, recipient: str, parameters: dict[str, str]
+    ) -> None:
+        sent_emails.append((kind, recipient, parameters))
+
+    monkeypatch.setattr("app.organizations.service.send_email", deliver_email)
+    resent = await client.post(
+        f"/v1/organizations/{org_id}/invitations/{invitation['id']}/resend",
+        headers=bearer(owner_tokens),
+    )
+    assert resent.status_code == 200
+    assert resent.json()["data"]["email_delivery_status"] == "sent"
+
+    invite_email = next(
+        msg
+        for msg in reversed(sent_emails)
+        if msg[0] == "invite" and msg[1] == "recipient-delivery@example.com"
+    )
+    token = invite_email[2]["invite_url"].split("#token=")[1]
+    accepted = await client.post(
+        "/v1/invitations/accept",
+        json={"token": token},
+        headers=bearer(recipient_tokens),
+    )
+    assert accepted.status_code == 200
+
+
+async def test_unverified_recipient_can_be_invited(
+    client: AsyncClient,
+) -> None:
+    owner_tokens, _ = await create_account(client, "owner-unverified@example.com")
     await create_account(client, "unverified@example.com", verify=False)
-    unverified_resp = await client.post(
+    created = await client.post(
+        "/v1/organizations",
+        json={"name": "Verified Org"},
+        headers=bearer(owner_tokens),
+    )
+    org_id = created.json()["data"]["id"]
+    invitation = await client.post(
         f"/v1/organizations/{org_id}/invitations",
         json={"email": "unverified@example.com"},
         headers=bearer(owner_tokens),
     )
-    assert unverified_resp.status_code == 404
-    assert unverified_resp.json()["error"]["code"] == "verified_account_required"
+    assert invitation.status_code == 201
 
 
 async def test_invitation_expires_after_48_hours(
@@ -284,6 +374,14 @@ async def test_invitation_expires_after_48_hours(
     assert expired_resp.status_code == 410
     assert expired_resp.json()["error"]["code"] == "invitation_expired"
 
+    replacement = await client.post(
+        f"/v1/organizations/{org_id}/invitations",
+        json={"email": "collab_exp@example.com"},
+        headers=bearer(owner_tokens),
+    )
+    assert replacement.status_code == 201
+    assert replacement.json()["data"]["id"] != invite_resp.json()["data"]["id"]
+
 
 async def test_invitation_only_works_for_matching_signed_in_account(
     client: AsyncClient,
@@ -299,11 +397,13 @@ async def test_invitation_only_works_for_matching_signed_in_account(
     )
     org_id = created.json()["data"]["id"]
 
-    await client.post(
+    invitation = await client.post(
         f"/v1/organizations/{org_id}/invitations",
         json={"email": "recipient@example.com"},
         headers=bearer(owner_tokens),
     )
+    assert invitation.status_code == 201
+    invitation_id = invitation.json()["data"]["id"]
     invite_email = next(
         msg
         for msg in reversed(sent_emails)
@@ -319,6 +419,11 @@ async def test_invitation_only_works_for_matching_signed_in_account(
     )
     assert mismatch.status_code == 403
     assert mismatch.json()["error"]["code"] == "invitation_email_mismatch"
+    dashboard_mismatch = await client.post(
+        f"/v1/invitations/{invitation_id}/accept",
+        headers=bearer(other_tokens),
+    )
+    assert dashboard_mismatch.status_code == 404
 
     # Intended recipient accepts via direct /v1/invitations/accept alias
     accepted = await client.post(
@@ -343,10 +448,10 @@ async def test_only_owner_can_manage_collaborators_and_members_can_leave(
     )
     org_id = created.json()["data"]["id"]
 
-    # Invite and accept
+    # Invite and accept as an editor
     await client.post(
         f"/v1/organizations/{org_id}/invitations",
-        json={"email": "member_perm@example.com", "role": "member"},
+        json={"email": "member_perm@example.com", "role": "editor"},
         headers=bearer(owner_tokens),
     )
     invite_email = next(
@@ -361,21 +466,51 @@ async def test_only_owner_can_manage_collaborators_and_members_can_leave(
         headers=bearer(member_tokens),
     )
 
-    # Member cannot rename org
-    denied_rename = await client.patch(
+    # Editors can update the organization, but cannot invite or remove members.
+    editor_rename = await client.patch(
         f"/v1/organizations/{org_id}",
         json={"name": "Changed"},
         headers=bearer(member_tokens),
     )
-    assert denied_rename.status_code == 403
+    assert editor_rename.status_code == 200
 
-    # Member cannot invite others
+    # Editors cannot invite others.
     denied_invite = await client.post(
         f"/v1/organizations/{org_id}/invitations",
         json={"email": "third@example.com"},
         headers=bearer(member_tokens),
     )
     assert denied_invite.status_code == 403
+
+    owner_invite = await client.post(
+        f"/v1/organizations/{org_id}/invitations",
+        json={"email": "third@example.com"},
+        headers=bearer(owner_tokens),
+    )
+    invitation_id = owner_invite.json()["data"]["id"]
+    editor_resend = await client.post(
+        f"/v1/organizations/{org_id}/invitations/{invitation_id}/resend",
+        headers=bearer(member_tokens),
+    )
+    editor_revoke = await client.delete(
+        f"/v1/organizations/{org_id}/invitations/{invitation_id}",
+        headers=bearer(member_tokens),
+    )
+    assert editor_resend.status_code == 403
+    assert editor_revoke.status_code == 403
+
+    members = await client.get(
+        f"/v1/organizations/{org_id}/members",
+        headers=bearer(owner_tokens),
+    )
+    member_user_id = next(
+        m["user_id"] for m in members.json()["data"] if m["email"] == "member_perm@example.com"
+    )
+    editor_remove = await client.delete(
+        f"/v1/organizations/{org_id}/members/{member_user_id}",
+        headers=bearer(member_tokens),
+    )
+    assert editor_remove.status_code == 403
 
     # Owner cannot leave without transferring ownership
     owner_leave = await client.delete(
@@ -384,14 +519,13 @@ async def test_only_owner_can_manage_collaborators_and_members_can_leave(
     )
     assert owner_leave.status_code == 409
 
-    # Transfer ownership to member
-    members = await client.get(
-        f"/v1/organizations/{org_id}/members",
-        headers=bearer(owner_tokens),
+    # Transfer ownership to the editor.
+    editor_transfer = await client.post(
+        f"/v1/organizations/{org_id}/transfer-ownership",
+        json={"user_id": member_user_id},
+        headers=bearer(member_tokens),
     )
-    member_user_id = next(
-        m["user_id"] for m in members.json()["data"] if m["email"] == "member_perm@example.com"
-    )
+    assert editor_transfer.status_code == 403
 
     transferred = await client.post(
         f"/v1/organizations/{org_id}/transfer-ownership",
@@ -415,7 +549,7 @@ async def test_only_owner_can_manage_collaborators_and_members_can_leave(
     assert get_org.status_code == 404
 
 
-async def test_the_admin_role_cannot_be_invited(client: AsyncClient) -> None:
+async def test_only_editor_and_viewer_roles_can_be_invited(client: AsyncClient) -> None:
     owner_tokens, _ = await create_account(client, "owner-roles@example.com")
     await create_account(client, "guest-roles@example.com")
     created = await client.post(
@@ -423,7 +557,7 @@ async def test_the_admin_role_cannot_be_invited(client: AsyncClient) -> None:
     )
     org_id = created.json()["data"]["id"]
     url = f"/v1/organizations/{org_id}/invitations"
-    for role in ("admin", "owner"):
+    for role in ("admin", "owner", "member"):
         resp = await client.post(
             url, json={"email": "guest-roles@example.com", "role": role}, headers=bearer(owner_tokens)
         )

@@ -43,7 +43,7 @@ from app.util.config import get_settings
 READ_SCOPE = "status_pages:read"
 WRITE_SCOPE = "status_pages:write"
 WRITE_ROLES = ("owner", "admin", "editor")
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 
 # Any slug that may be stored: new slugs are at most 63 characters, but pages
 # made before that rule can have 64, and must stay reachable
@@ -294,7 +294,7 @@ async def delete_page(
         page_id,
         current,
         roles=ADMIN_ROLES,
-        message="An owner or administrator role is required to delete a status page",
+        message="An editor role or higher is required to delete a status page",
     )
     slug = page.slug
     record(

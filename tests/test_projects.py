@@ -219,19 +219,19 @@ async def test_project_crud_and_rbac(client: AsyncClient) -> None:
     assert editor_update.status_code == 200
     assert editor_update.json()["data"]["name"] == "Production Updated"
 
-    # Editor CANNOT delete project (403 - requires owner or admin)
+    # Editor CAN delete project
     editor_delete = await client.delete(
         f"/v1/projects/{project_id}",
         headers=bearer(editor_tokens),
     )
-    assert editor_delete.status_code == 403
+    assert editor_delete.status_code == 204
 
-    # Owner CAN delete project (204)
+    # The project is already deleted
     owner_delete = await client.delete(
         f"/v1/projects/{project_id}",
         headers=bearer(owner_tokens),
     )
-    assert owner_delete.status_code == 204
+    assert owner_delete.status_code == 404
 
     # Project is gone
     get_deleted = await client.get(

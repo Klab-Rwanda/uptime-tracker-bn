@@ -13,7 +13,7 @@ from app.auth.dependencies import AuthenticatedUser
 from app.auth.errors import APIError
 from app.organizations.service import _get_org_membership
 
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 
 
 def _deserialize_scopes(raw: str) -> list[str]:
@@ -54,7 +54,7 @@ async def create_api_key(
         raise APIError(
             403,
             "forbidden",
-            "An owner or administrator role is required to create API keys",
+            "An editor role or higher is required to create API keys",
         )
 
     raw_token = f"sk_live_{secrets.token_urlsafe(32)}"
@@ -117,7 +117,7 @@ async def revoke_api_key(
         raise APIError(
             403,
             "forbidden",
-            "An owner or administrator role is required to revoke API keys",
+            "An editor role or higher is required to revoke API keys",
         )
 
     api_key.revoked_at = datetime.now(UTC)

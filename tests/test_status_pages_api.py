@@ -380,11 +380,11 @@ async def test_bad_updates_are_rejected(world, body):
     assert resp.status_code == 422
 
 
-async def test_only_owner_or_admin_can_delete(world):
+async def test_editor_can_delete_status_page(world):
     page = await create_page(world)
     client, url = world["client"], f"/v1/status-pages/{page['id']}"
-    assert (await client.delete(url, headers=bearer(world["editor"]))).status_code == 403
-    assert (await client.delete(url, headers=bearer(world["owner"]))).status_code == 204
+    assert (await client.delete(url, headers=bearer(world["editor"]))).status_code == 204
+    assert (await client.delete(url, headers=bearer(world["owner"]))).status_code == 404
     assert (await client.get(f"/status/acme-{world['tag']}")).status_code == 404
 
 

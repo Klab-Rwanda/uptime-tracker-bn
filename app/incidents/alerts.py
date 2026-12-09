@@ -23,7 +23,9 @@ from app.incidents.service import Evaluation
 from app.maintenance.service import alerts_suppressed
 from app.models.incident import Incident
 from app.models.monitor import Monitor
+from app.notification_channels.defaults import DEFAULT_EMAIL_CHANNEL_NAME
 from app.notification_channels.models import NotificationChannel
+from app.projects.models import Project
 from app.services.email.templates import safe_target
 from app.services.incident_rules import IncidentAction
 from app.services.notifications.delivery import DeliveryStore
@@ -80,6 +82,48 @@ def _channel_ids(monitor: Monitor) -> list[UUID]:
         if parsed not in ids:
             ids.append(parsed)
     return ids
+
+
+async def enqueue_sdk_incident_alert(
+    session: AsyncSession,
+    store: DeliveryStore,
+    incident: Incident,
+    project: Project,
+    event: AlertEvent,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Queue SDK incident email through the organization's default email channel."""
+    channel_id = await session.scalar(
+        select(NotificationChannel.id).where(
+            NotificationChannel.organization_id == incident.organization_id,
+            NotificationChannel.channel_type == "email",
+            NotificationChannel.name == DEFAULT_EMAIL_CHANNEL_NAME,
+        )
+    )
+    if channel_id is None:
+        return 0
+
+    payload = {
+        "event": event.value,
+        "organization_id": str(incident.organization_id),
+        "incident_id": str(incident.id),
+        "monitor_id": "",
+        "monitor_name": project.name,
+        "target": safe_target(project.url or project.name),
+        "title": incident.title,
+        "cause": incident.cause,
+        "status": incident.status,
+        "started_at": _iso(incident.started_at),
+        "resolved_at": _iso(incident.resolved_at),
+    }
+    _, created = await store.create_if_absent(
+        idempotency_key=f"{incident.id}:{event.value}:{channel_id}",
+        channel_id=str(channel_id),
+        payload=payload,
+        now=now or datetime.now(UTC),
+    )
+    return int(created)
 
 
 async def enqueue_incident_alerts(

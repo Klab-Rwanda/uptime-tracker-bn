@@ -125,21 +125,26 @@ error envelope.
 - `POST /v1/organizations` — create an organization. The creator automatically receives the `owner` role.
 - `GET /v1/organizations` — list organizations the authenticated user belongs to.
 - `GET /v1/organizations/{organization_id}` — get organization details.
-- `PATCH /v1/organizations/{organization_id}` — update organization name (owner or admin role required).
+- `PATCH /v1/organizations/{organization_id}` — update organization name (editor role or higher).
 - `POST /v1/organizations/{organization_id}/transfer-ownership` — transfer organization ownership to an existing member (owner only).
 - `GET /v1/organizations/{organization_id}/members` — list organization members.
 - `DELETE /v1/organizations/{organization_id}/members/me` — leave organization (owner must transfer ownership first).
-- `DELETE /v1/organizations/{organization_id}/members/{member_user_id}` — remove a member (owner or admin role required; owner cannot be removed).
+- `DELETE /v1/organizations/{organization_id}/members/{member_user_id}` — remove a member (owner or admin only; owner cannot be removed).
 - `POST /v1/organizations/{organization_id}/invitations` (or `POST /v1/organizations/{organization_id}/members`) — invite a collaborator.
-  - Recipient **must** have an active, verified account in the system prior to receiving an invitation (`404` error if non-existent or unverified).
+  - Only owners and admins can invite. Choose `editor` or `viewer`; editors can manage organization resources, while viewers are read-only.
+  - The recipient can register after receiving the invitation. They must use the invited email address and verify it before accepting.
   - Invitations expire strictly after **48 hours**.
   - Generates a high-entropy cryptographically secure token (only SHA-256 hash stored in DB).
-  - Sends a secure Brevo email with the invitation link.
+  - Sends a secure Brevo email with the invitation link and returns `email_delivery_status` (`sent` or `failed`).
+- `GET /v1/invitations` — list pending invitations for the signed-in user's verified email (dashboard acceptance).
+- `POST /v1/invitations/{invitation_id}/accept` — accept a listed invitation while signed in as the invited user.
 - `GET /v1/organizations/{organization_id}/invitations` — list pending/historical invitations for the organization (owner or admin).
+- `POST /v1/organizations/{organization_id}/invitations/{invitation_id}/resend` — resend a pending or expired invitation; rotates its token and expiry.
 - `DELETE /v1/organizations/{organization_id}/invitations/{invitation_id}` — revoke a pending invitation (owner or admin).
 - `POST /v1/organizations/invitations/accept` (or `POST /v1/invitations/accept`) — accept an invitation by submitting `{"token": "..."}`.
   - Requires the user to be authenticated with the exact matching email address the invite was issued to.
   - Enforces active status and verification, rejects expired invitations (`410`).
+- Editors can create, update, and delete organization resources (including API keys, projects, monitors, channels, maintenance windows, and status pages), but cannot invite or remove members, manage invitations, or transfer ownership. Only the owner can transfer ownership.
 
 ## Project endpoints
 
@@ -147,7 +152,7 @@ error envelope.
 - `GET /v1/projects?organization_id=...` — list projects in the organization. Requires organization membership.
 - `GET /v1/projects/{project_id}` — get project details. Requires organization membership.
 - `PATCH /v1/projects/{project_id}` — update project name (`{"name": "..."}`). Requires editor role or higher.
-- `DELETE /v1/projects/{project_id}` — delete project. Requires owner or admin role.
+- `DELETE /v1/projects/{project_id}` — delete project. Requires editor role or higher.
 
 ## Monitor CRUD endpoints
 
@@ -155,16 +160,16 @@ error envelope.
 - `GET /v1/monitors?organization_id=...` — list monitors in the organization. Optional filters: `project_id`, `status` (`pending`, `up`, `down`, `paused`), and `type` (`http`, `tcp`, `dns`, `push`). Requires organization membership.
 - `GET /v1/monitors/{monitor_id}` — get monitor details. Requires organization membership.
 - `PATCH /v1/monitors/{monitor_id}` — update monitor settings (e.g. `interval_seconds`, `target`, `name`, `active`). Requires editor role or higher.
-- `DELETE /v1/monitors/{monitor_id}` — delete a monitor. Requires owner or admin role.
+- `DELETE /v1/monitors/{monitor_id}` — delete a monitor. Requires editor role or higher.
 - `POST /v1/monitors/{monitor_id}/pause` — pause a monitor (sets `is_active=false` and `status="paused"`). Requires editor role or higher.
 - `POST /v1/monitors/{monitor_id}/resume` — resume a monitor (sets `is_active=true` and `status="pending"`). Requires editor role or higher.
 - `POST /v1/monitors/{monitor_id}/test` — trigger an immediate check test for a monitor. Requires editor role or higher.
 
 ## API Key endpoints
 
-- `POST /v1/api-keys` — create a machine-to-machine API key (`{"organization_id": "...", "name": "...", "scopes": ["monitors:read", "monitors:write"]}`). Returns `sk_live_...` plaintext once. Requires owner or admin role.
+- `POST /v1/api-keys` — create a machine-to-machine API key (`{"organization_id": "...", "name": "...", "scopes": ["monitors:read", "monitors:write"]}`). Returns `sk_live_...` plaintext once. Requires editor role or higher.
 - `GET /v1/api-keys?organization_id=...` — list active API keys and their scopes (only key prefixes shown). Requires organization membership.
-- `DELETE /v1/api-keys/{id}` — revoke an API key. Requires owner or admin role.
+- `DELETE /v1/api-keys/{id}` — revoke an API key. Requires editor role or higher.
 - *API Key Auth*: Use `Authorization: Bearer sk_live_...` on all protected endpoints.
 
 ## Dashboard Summary endpoints
@@ -211,6 +216,12 @@ stored as keyed hashes, expire, are single-use, and have issuance cooldowns.
 Brevo SMTP sends the app-authored verification/reset, notification, update, and
 invite messages. The notification, update, and invite message kinds are ready
 for their corresponding application flows.
+Monitor incidents, SDK project incidents, recoveries, and newly scheduled
+maintenance windows are queued for email delivery. The built-in organization
+`Email` channel expands to current active, verified members when the message is
+sent; explicitly configured email channels continue to use their configured
+recipient list. Keep the delivery worker running and configure Brevo for queued
+alerts to be delivered.
 Access tokens are signed using HS256 and include issuer, audience, session, and
 expiry claims. Revoked sessions are checked on authenticated requests so logout
 invalidates access tokens immediately. Login attempts are limited to 10 per

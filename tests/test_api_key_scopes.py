@@ -3,18 +3,23 @@ and never the things only a person should do (keys, members, ownership)."""
 
 import secrets
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.api_key_access import KNOWN_SCOPES
 from app.auth.errors import APIError
+from app.incidents.dependencies import get_alert_store
 from app.main import app
+from app.notification_channels.crypto import get_cipher
 from app.organizations.models import OrganizationMembership
+from app.services.notifications.delivery import InMemoryDeliveryStore
 from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
@@ -32,7 +37,9 @@ from tests.test_status_pages_api import (
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
 async def env(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
     monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(48))
+    monkeypatch.setenv("CHANNEL_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     get_settings.cache_clear()
+    get_cipher.cache_clear()
     sent_emails.clear()
 
     async def fake_send_email(kind: str, *, recipient: str, parameters: dict[str, str]) -> None:
@@ -50,13 +57,16 @@ async def env(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
             yield session
 
     redis = FakeRedis()
+    alert_store = InMemoryDeliveryStore()
     app.dependency_overrides[get_db_session] = override_session
     app.dependency_overrides[get_redis_client] = lambda: redis
+    app.dependency_overrides[get_alert_store] = lambda: alert_store
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield {"client": client, "sessions": sessions}
+        yield {"client": client, "sessions": sessions, "alert_store": alert_store}
     app.dependency_overrides.clear()
     await dispose_test_engine(engine)
     get_settings.cache_clear()
+    get_cipher.cache_clear()
     get_redis_client.cache_clear()
 
 
@@ -347,6 +357,10 @@ async def test_sdk_events_need_scope_and_open_and_resolve_project_incidents(
     [opened_event] = opened.json()["data"]
     assert opened_event["action"] == "opened"
     assert opened_event["incident_id"]
+    deliveries = await world["alert_store"].list_due(
+        now=datetime.now(UTC) + timedelta(days=1)
+    )
+    assert [delivery.payload["event"] for delivery in deliveries] == ["opened"]
 
     details = await world["client"].get(
         f"/v1/incidents/{opened_event['incident_id']}",
@@ -382,6 +396,13 @@ async def test_sdk_events_need_scope_and_open_and_resolve_project_incidents(
     [resolved_event] = resolved.json()["data"]
     assert resolved_event["action"] == "resolved"
     assert resolved_event["incident_id"] == opened_event["incident_id"]
+    deliveries = await world["alert_store"].list_due(
+        now=datetime.now(UTC) + timedelta(days=1)
+    )
+    assert sorted(delivery.payload["event"] for delivery in deliveries) == [
+        "opened",
+        "resolved",
+    ]
 
 
 async def test_sdk_api_key_cannot_report_to_another_organizations_project(

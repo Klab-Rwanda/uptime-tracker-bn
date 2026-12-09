@@ -31,7 +31,7 @@ from app.services.status import build_check
 
 WRITE_ROLES = ("owner", "admin", "editor")
 TEST_GRACE_SECONDS = 5
-ADMIN_ROLES = ("owner", "admin")
+ADMIN_ROLES = ("owner", "admin", "editor")
 
 
 def _deserialize_list(raw: str | None) -> list | None:
@@ -382,7 +382,7 @@ async def delete_monitor(
         raise APIError(
             403,
             "forbidden",
-            "An owner or administrator role is required to delete a monitor",
+            "An editor role or higher is required to delete a monitor",
         )
 
     await session.delete(monitor)

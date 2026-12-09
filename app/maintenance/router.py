@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.dependencies import AuthenticatedUser, get_current_auth
+from app.incidents.dependencies import get_alert_store
 from app.maintenance import service
 from app.maintenance.schemas import (
     MaintenanceWindowCreate,
@@ -13,19 +14,25 @@ from app.maintenance.schemas import (
     MaintenanceWindowUpdate,
     WindowState,
 )
+from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
 
 router = APIRouter(prefix="/v1/maintenance-windows", tags=["maintenance-windows"])
 
 DatabaseSession = Annotated[AsyncSession, Depends(get_db_session)]
 CurrentAuth = Annotated[AuthenticatedUser, Depends(get_current_auth)]
+AlertStore = Annotated[DeliveryStore, Depends(get_alert_store)]
 
 
 @router.post("", response_model=MaintenanceWindowEnvelope, status_code=status.HTTP_201_CREATED)
 async def create_maintenance_window(
-    request: MaintenanceWindowCreate, current: CurrentAuth, session: DatabaseSession
+    request: MaintenanceWindowCreate,
+    current: CurrentAuth,
+    session: DatabaseSession,
+    alerts: AlertStore,
 ) -> MaintenanceWindowEnvelope:
     window = await service.create_window(session, data=request, current=current)
+    await service.enqueue_scheduled_notice(session, alerts, window)
     return MaintenanceWindowEnvelope(data=window)
 
 

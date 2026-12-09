@@ -5,13 +5,17 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.incidents.dependencies import get_alert_store
 from app.incidents.service import open_incident, resolve_incident
 from app.main import app
 from app.maintenance.models import MaintenanceWindow, MaintenanceWindowMonitor
 from app.models.monitor import Monitor
+from app.notification_channels.crypto import get_cipher
+from app.services.notifications.delivery import InMemoryDeliveryStore
 from app.util.config import get_settings
 from app.util.database import get_db_session
 from app.util.redis import get_redis_client
@@ -36,7 +40,9 @@ def iso(value: datetime) -> str:
 @pytest_asyncio.fixture(params=["sqlite", "postgres"])
 async def env(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
     monkeypatch.setenv("JWT_SECRET", secrets.token_urlsafe(48))
+    monkeypatch.setenv("CHANNEL_ENCRYPTION_KEYS", Fernet.generate_key().decode())
     get_settings.cache_clear()
+    get_cipher.cache_clear()
     sent_emails.clear()
 
     async def fake_send_email(kind: str, *, recipient: str, parameters: dict[str, str]) -> None:
@@ -53,13 +59,16 @@ async def env(request, tmp_path, monkeypatch) -> AsyncIterator[dict]:
             yield session
 
     redis = FakeRedis()
+    alert_store = InMemoryDeliveryStore()
     app.dependency_overrides[get_db_session] = override_session
     app.dependency_overrides[get_redis_client] = lambda: redis
+    app.dependency_overrides[get_alert_store] = lambda: alert_store
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        yield {"client": client, "sessions": sessions}
+        yield {"client": client, "sessions": sessions, "alert_store": alert_store}
     app.dependency_overrides.clear()
     await dispose_test_engine(engine)
     get_settings.cache_clear()
+    get_cipher.cache_clear()
     get_redis_client.cache_clear()
 
 
@@ -136,6 +145,13 @@ async def test_create_window(world):
     assert data["monitor_ids"] == [world["api"]]
     assert data["suppress_notifications"] is False
     assert data["created_by_user_id"] is not None
+    queued = await world["alert_store"].list_due(
+        now=datetime.now(UTC) + timedelta(days=1)
+    )
+    assert len(queued) == 1
+    assert queued[0].payload["event"] == "maintenance.scheduled"
+    assert queued[0].payload["name"] == "Database upgrade"
+    assert queued[0].payload["monitor_count"] == 1
 
 
 async def test_suppression_is_on_by_default(world):
@@ -281,12 +297,11 @@ async def test_update_cannot_add_foreign_monitors(world):
     assert resp.status_code == 404
 
 
-async def test_viewer_cannot_update_and_only_admins_delete(world):
+async def test_viewer_cannot_update_and_editor_can_delete(world):
     window = await create(world)
     client, url = world["client"], f"{URL}/{window['id']}"
     assert (await client.patch(url, json={"name": "x"}, headers=bearer(world["viewer"]))).status_code == 403
-    assert (await client.delete(url, headers=bearer(world["editor"]))).status_code == 403
-    assert (await client.delete(url, headers=bearer(world["owner"]))).status_code == 204
+    assert (await client.delete(url, headers=bearer(world["editor"]))).status_code == 204
     assert (await client.delete(url, headers=bearer(world["owner"]))).status_code == 404
 
 

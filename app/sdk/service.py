@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.errors import APIError
+from app.incidents.alerts import AlertEvent, enqueue_sdk_incident_alert
 from app.incidents.service import resolve_incident
 from app.models.incident import Incident, IncidentEvent
 from app.projects.models import Project
@@ -16,6 +17,7 @@ from app.services.incident_logic import (
     IncidentStatus,
     InvalidIncidentTransition,
 )
+from app.services.notifications.delivery import DeliveryStore
 from app.websocket.events import incident_event_data, publish_event
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,7 @@ async def ingest_event(
     feature: str | None = None,
     context: dict[str, Any] | None = None,
     timestamp: datetime,
+    alerts: DeliveryStore | None = None,
 ) -> dict[str, Any]:
     project = await session.scalar(
         select(Project).where(
@@ -60,6 +63,10 @@ async def ingest_event(
 
     if event_type in ERROR_TYPES and level in ERROR_LEVELS:
         if existing is not None:
+            if alerts is not None:
+                await enqueue_sdk_incident_alert(
+                    session, alerts, existing, project, AlertEvent.OPENED
+                )
             return {
                 "action": "none",
                 "incident_id": existing.id,
@@ -97,6 +104,11 @@ async def ingest_event(
             )
             if existing is None:
                 raise
+            await session.refresh(project)
+            if alerts is not None:
+                await enqueue_sdk_incident_alert(
+                    session, alerts, existing, project, AlertEvent.OPENED
+                )
             return {
                 "action": "none",
                 "incident_id": existing.id,
@@ -104,6 +116,10 @@ async def ingest_event(
             }
 
         await session.refresh(incident)
+        if alerts is not None:
+            await enqueue_sdk_incident_alert(
+                session, alerts, incident, project, AlertEvent.OPENED
+            )
         await publish_event(
             organization_id,
             "incident.opened",
@@ -138,6 +154,10 @@ async def ingest_event(
                 "incident_id": existing.id,
                 "message": "Incident was already resolved",
             }
+        if alerts is not None:
+            await enqueue_sdk_incident_alert(
+                session, alerts, incident, project, AlertEvent.RESOLVED
+            )
         await publish_event(
             organization_id,
             "incident.resolved",

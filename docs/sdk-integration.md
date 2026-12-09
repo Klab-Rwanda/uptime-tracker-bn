@@ -64,6 +64,11 @@ https://uptime-tracker-api.onrender.com/v1/push/kD3...
 
 **Choose `interval_seconds` as how often your code runs**: 60 for every minute,
 3600 for hourly, 86400 for daily.
+If no heartbeat arrives, the monitor is marked down after the configured
+interval plus a grace period (20% of the interval, with a 60-second minimum
+and 1-hour maximum). The scheduler checks for late heartbeats every 10 seconds,
+so detection can occur up to about 10 seconds after that deadline. Repeated
+failed checks are still required before an incident opens.
 
 > **Keep the token secret.** Anyone with the URL can report heartbeats for this
 > monitor. Store it like a password: in an environment variable or a secret
