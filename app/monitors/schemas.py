@@ -13,15 +13,39 @@ MonitorType = Literal["http", "https", "tcp", "dns", "push"]
 HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
 
 
-def tcp_target(host: str, port: int) -> str:
+def clean_tcp_host(host: str) -> str:
+    """A TCP host: an IPv4 or IPv6 address, or a hostname. Raises ValueError."""
     host = host.strip().strip("[]")
+    if not host:
+        raise ValueError("TCP host is required")
     try:
-        address = ipaddress.ip_address(host)
+        return str(ipaddress.ip_address(host))
     except ValueError:
-        if not HOSTNAME.match(host):
-            raise ValueError("Host must be an IP address or a hostname") from None
-        return f"{host}:{port}"
-    return f"[{address}]:{port}" if address.version == 6 else f"{address}:{port}"
+        pass
+    if ":" in host:
+        raise ValueError("Give only the host in target; the port goes in port")
+    if not HOSTNAME.match(host):
+        raise ValueError("Host must be an IP address or a hostname")
+    return host.lower()
+
+
+def tcp_target(host: str, port: int) -> str:
+    host = clean_tcp_host(host)
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def split_tcp_target(target: str) -> tuple[str, int]:
+    """("db.acme.com", 5432) from "db.acme.com:5432" (or "[::1]:5432")."""
+    if ":" not in target:
+        raise ValueError("TCP target must be formatted as host:port")
+    host, port_str = target.strip().rsplit(":", 1)
+    try:
+        port = int(port_str)
+    except ValueError:
+        raise ValueError("TCP target port must be between 1 and 65535") from None
+    if not (1 <= port <= 65535):
+        raise ValueError("TCP target port must be between 1 and 65535")
+    return clean_tcp_host(host), port
 
 
 def check_target(monitor_type: str, target: str) -> str:
@@ -37,17 +61,7 @@ def check_target(monitor_type: str, target: str) -> str:
         if not parsed.netloc:
             raise ValueError("Target URL must include a host")
     elif monitor_type == "tcp":
-        if ":" not in target:
-            raise ValueError("TCP target must be formatted as host:port")
-        host, port_str = target.rsplit(":", 1)
-        if not host.strip().strip("[]"):
-            raise ValueError("TCP target must include a valid host")
-        try:
-            port = int(port_str)
-            if not (1 <= port <= 65535):
-                raise ValueError
-        except ValueError:
-            raise ValueError("TCP target port must be between 1 and 65535") from None
+        target = tcp_target(*split_tcp_target(target))
     elif monitor_type == "dns" and ("://" in target or "/" in target):
         raise ValueError("DNS target must be a valid hostname or domain")
     return target
@@ -113,13 +127,19 @@ class MonitorCreate(MonitorSettings):
 
 
 class MonitorBatchItem(MonitorSettings):
-    """One monitor of a batch. Its target always comes from the project URL.
+    """One monitor of a batch. Its target comes from the project URL, except a
+    tcp monitor's host, which can be chosen with `target` (or `host`).
     "sdk" is the same as "push": the app reports heartbeats itself."""
 
     type: Literal["http", "https", "tcp", "dns", "push", "sdk"]
     name: str | None = Field(default=None, min_length=1, max_length=255)
     port: int | None = Field(default=None, ge=1, le=65535)
     host: str | None = Field(default=None, max_length=255)
+    target: str | None = Field(
+        default=None,
+        max_length=255,
+        description="tcp only: the hostname or IP address to check. Leave out to use the project URL's host",
+    )
 
     @field_validator("type")
     @classmethod
@@ -128,10 +148,18 @@ class MonitorBatchItem(MonitorSettings):
 
     @model_validator(mode="after")
     def tcp_needs_a_port(self) -> "MonitorBatchItem":
-        if self.type == "tcp" and self.port is None:
+        if self.type != "tcp":
+            if self.port is not None or self.host:
+                raise ValueError("Only tcp monitors take a port or a host")
+            self.target = None  # other types always follow the project URL
+            return self
+        if self.port is None:
             raise ValueError("A tcp monitor needs a port")
-        if self.type != "tcp" and (self.port is not None or self.host):
-            raise ValueError("Only tcp monitors take a port or a host")
+        chosen = {clean_tcp_host(value) for value in (self.target, self.host) if value and value.strip()}
+        if len(chosen) > 1:
+            raise ValueError("target and host name different hosts: send only one")
+        self.host = chosen.pop() if chosen else None  # None: the project URL's host
+        self.target = None
         return self
 
 
