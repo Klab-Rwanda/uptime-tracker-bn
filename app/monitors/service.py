@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import secrets
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from app.monitors.schemas import (
     MonitorTestResponse,
     MonitorUpdate,
     check_target,
+    split_tcp_target,
 )
 from app.notification_channels.defaults import default_channel_ids
 from app.notification_channels.service import validate_channel_ids
@@ -28,6 +30,8 @@ from app.projects.models import Project
 from app.projects.schemas import clean_site_url
 from app.push.service import push_path
 from app.services.status import build_check
+from app.services.webhook.url_safety import is_public_ip
+from app.util.config import get_settings
 
 WRITE_ROLES = ("owner", "admin", "editor")
 TEST_GRACE_SECONDS = 5
@@ -94,6 +98,27 @@ def derive_target(monitor_type: str, project_url: str, port: int | None) -> str:
     return ""  # push: the job calls us, there is nothing to reach
 
 
+def _refuse_unsafe_tcp_target(target: str) -> None:
+    """The TCP check's safety rule (app/checks/tcp_check.py), applied up front
+    to what is certain without DNS: localhost and non-public IP addresses.
+    Hostnames are still checked on every run, since their address can change."""
+    if get_settings().monitor_allow_private_targets:
+        return
+    host, _ = split_tcp_target(target)
+    if host == "localhost" or host.endswith(".localhost"):
+        raise APIError(422, "validation_error", "TCP monitors can't check localhost")
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return  # a hostname
+    if not is_public_ip(host):
+        raise APIError(
+            422,
+            "validation_error",
+            "TCP monitors can't check private, loopback or link-local addresses",
+        )
+
+
 async def _project_with_url(
     session: AsyncSession, organization_id: UUID, project_id: UUID
 ) -> Project:
@@ -140,6 +165,8 @@ async def _build_monitor(
             target = check_target(monitor_type, derive_target(monitor_type, project.url, data.port))
         except ValueError as exc:
             raise APIError(422, "validation_error", str(exc)) from None
+    if monitor_type == "tcp":
+        _refuse_unsafe_tcp_target(target)
     # Channels must belong to this organization, or alerts would go to another tenant
     channel_ids = (
         await validate_channel_ids(
@@ -217,7 +244,7 @@ async def create_monitors_batch(
         label = f"TCP {item.port}" if item.type == "tcp" else BATCH_LABELS[item.type]
         try:
             single = MonitorCreate(
-                **item.model_dump(exclude={"type", "name", "port", "host"}),
+                **item.model_dump(exclude={"type", "name", "port", "host", "target"}),
                 organization_id=data.organization_id,
                 project_id=data.project_id,
                 name=item.name or f"{project.name} {label}",
@@ -324,7 +351,16 @@ async def update_monitor(
 
     if data.name is not None:
         monitor.name = data.name
-    if data.target is not None:
+    if data.target is not None and monitor.monitor_type != "push":
+        # The same rules as creation: a bad target would make every check fail
+        try:
+            target = check_target(monitor.monitor_type, data.target)
+        except ValueError as exc:
+            raise APIError(422, "validation_error", str(exc)) from None
+        if monitor.monitor_type == "tcp":
+            _refuse_unsafe_tcp_target(target)
+        monitor.target = target
+    elif data.target is not None:
         monitor.target = data.target
     if data.method is not None:
         monitor.method = data.method

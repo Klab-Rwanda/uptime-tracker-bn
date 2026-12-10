@@ -287,9 +287,9 @@ async def test_deleting_a_project_deletes_its_monitors(world):
 @pytest.mark.parametrize(
     ("host", "target"),
     [
-        ("10.0.0.5", "10.0.0.5:5432"),
+        ("8.8.8.8", "8.8.8.8:5432"),
         ("db.internal", "db.internal:5432"),
-        ("2001:db8::1", "[2001:db8::1]:5432"),
+        ("2606:4700:4700::1111", "[2606:4700:4700::1111]:5432"),
     ],
 )
 async def test_a_tcp_monitor_can_use_an_ip_address(world, host, target):
@@ -315,8 +315,8 @@ async def test_a_bad_host_is_refused(world, body):
 
 async def test_a_batch_tcp_monitor_can_use_an_ip_address(world):
     p = await project(world)
-    resp = await batch(world, p["id"], [{"type": "tcp", "port": 22, "host": "10.0.0.5"}])
-    assert resp.json()["data"][0]["target"] == "10.0.0.5:22"
+    resp = await batch(world, p["id"], [{"type": "tcp", "port": 22, "host": "8.8.8.8"}])
+    assert resp.json()["data"][0]["target"] == "8.8.8.8:22"
 
 
 async def test_a_monitor_without_channels_uses_the_organization_email_channel(world):
