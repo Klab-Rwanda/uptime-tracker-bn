@@ -3,7 +3,8 @@ export type SDKEventType =
   | "exception"
   | "critical"
   | "resolved"
-  | "warning";
+  | "warning"
+  | "log";
 
 export type SDKEventLevel = "error" | "critical" | "warning" | "info";
 
@@ -33,10 +34,57 @@ export interface SDKEvent {
   timestamp?: string | Date;
 }
 
+export interface SDKLogOptions {
+  feature?: string;
+  context?: Record<string, unknown>;
+  timestamp?: string | Date;
+}
+
 export interface SDKEventResult {
   action: "opened" | "resolved" | "none";
   incidentId: string | null;
+  eventId?: string | null;
   message: string;
+}
+
+export interface GlobalErrorHandlerOptions {
+  captureUncaughtExceptions?: boolean;
+  captureUnhandledRejections?: boolean;
+  captureConsoleErrors?: boolean;
+  sendDownHeartbeatOnError?: boolean;
+  feature?: string;
+  onError?: (error: unknown) => void;
+}
+
+export interface GlobalErrorHandlerHandle {
+  uninstall: () => void;
+}
+
+export interface HeartbeatLoopOptions {
+  intervalMs?: number;
+  status?: "up" | "down";
+  message?: string;
+  runImmediately?: boolean;
+  unref?: boolean;
+  check?: () => boolean | Promise<boolean>;
+  onError?: (error: unknown) => void;
+}
+
+export interface HeartbeatLoopHandle {
+  stop: () => void;
+  trigger: () => Promise<void>;
+}
+
+export interface InitUptimeTrackerOptions {
+  env?: Record<string, string | undefined>;
+  fetchImpl?: typeof fetch;
+  globalErrorHandlers?: GlobalErrorHandlerOptions | false;
+  heartbeat?: HeartbeatLoopOptions | false;
+}
+
+export interface UptimeTrackerSession {
+  client: UptimeTrackerClient;
+  stop: () => void;
 }
 
 interface SerializedSDKEvent {
@@ -57,11 +105,14 @@ interface SDKEventResponseEnvelope {
   data: Array<{
     action: SDKEventResult["action"];
     incident_id: string | null;
+    event_id?: string | null;
     message: string;
   }>;
 }
 
 const MAX_BATCH_SIZE = 100;
+const MIN_HEARTBEAT_INTERVAL_MS = 1_500;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 60_000;
 
 export class UptimeTrackerError extends Error {
   constructor(
@@ -75,6 +126,41 @@ export class UptimeTrackerError extends Error {
 
 export class UptimeTrackerClient {
   private readonly config: Required<SDKConfig>;
+
+  static fromEnv(
+    env: Record<string, string | undefined> = typeof process !== "undefined"
+      ? process.env
+      : {},
+    fetchImpl: typeof fetch = globalThis.fetch,
+  ): UptimeTrackerClient {
+    const apiKey = env["UPTIME_TRACKER_API_KEY"]?.trim() ?? "";
+    const projectId = env["UPTIME_TRACKER_PROJECT_ID"]?.trim() ?? "";
+    const baseUrl =
+      env["UPTIME_TRACKER_URL"]?.trim() ||
+      env["UPTIME_TRACKER_BASE_URL"]?.trim();
+    const heartbeatUrl = env["UPTIME_TRACKER_HEARTBEAT_URL"]?.trim();
+    const environment =
+      env["UPTIME_TRACKER_ENV"]?.trim() || env["NODE_ENV"]?.trim();
+    const appVersion =
+      env["UPTIME_TRACKER_APP_VERSION"]?.trim() || env["APP_VERSION"]?.trim();
+
+    if (!apiKey) {
+      throw new TypeError("UPTIME_TRACKER_API_KEY must be set");
+    }
+    if (!projectId) {
+      throw new TypeError("UPTIME_TRACKER_PROJECT_ID must be set");
+    }
+
+    const config: SDKConfig = {
+      apiKey,
+      projectId,
+      ...(baseUrl ? { baseUrl } : {}),
+      ...(heartbeatUrl ? { heartbeatUrl } : {}),
+      ...(environment ? { environment } : {}),
+      ...(appVersion ? { appVersion } : {}),
+    };
+    return new UptimeTrackerClient(config, fetchImpl);
+  }
 
   constructor(
     config: SDKConfig,
@@ -121,6 +207,10 @@ export class UptimeTrackerClient {
       environment: config.environment ?? "production",
       appVersion: config.appVersion ?? "",
     };
+  }
+
+  get hasHeartbeatUrl(): boolean {
+    return this.config.heartbeatUrl.length > 0;
   }
 
   async sendEvent(event: SDKEvent): Promise<SDKEventResult> {
@@ -170,6 +260,7 @@ export class UptimeTrackerClient {
     return payload.data.map((result) => ({
       action: result.action,
       incidentId: result.incident_id,
+      ...(result.event_id !== undefined ? { eventId: result.event_id } : {}),
       message: result.message,
     }));
   }
@@ -219,20 +310,236 @@ export class UptimeTrackerClient {
     options: {
       feature?: string;
       context?: Record<string, unknown>;
+      level?: "error" | "critical";
+      eventType?: "error" | "exception" | "critical";
     } = {},
   ): Promise<SDKEventResult> {
     const error =
       exception instanceof Error ? exception : new Error(String(exception));
 
     return this.sendEvent({
-      eventType: "error",
-      level: "error",
+      eventType: options.eventType ?? "error",
+      level: options.level ?? "error",
       message: error.message || error.name,
       exceptionType: error.name,
       stackTrace: error.stack ?? null,
       feature: options.feature ?? null,
       context: options.context ?? null,
     });
+  }
+
+  async captureLog(
+    level: SDKEventLevel,
+    message: string,
+    options: SDKLogOptions = {},
+  ): Promise<SDKEventResult> {
+    const eventType: SDKEventType =
+      level === "critical"
+        ? "critical"
+        : level === "error"
+          ? "error"
+          : level === "warning"
+            ? "warning"
+            : "log";
+
+    return this.sendEvent({
+      eventType,
+      level,
+      message,
+      feature: options.feature ?? null,
+      context: options.context ?? null,
+      ...(options.timestamp !== undefined ? { timestamp: options.timestamp } : {}),
+    });
+  }
+
+  installGlobalErrorHandlers(
+    options: GlobalErrorHandlerOptions = {},
+  ): GlobalErrorHandlerHandle {
+    const captureUncaught = options.captureUncaughtExceptions ?? true;
+    const captureRejections = options.captureUnhandledRejections ?? true;
+    const captureConsole = options.captureConsoleErrors ?? false;
+    const sendDownHeartbeat = options.sendDownHeartbeatOnError ?? false;
+    const feature = options.feature;
+
+    let reportingConsoleError = false;
+
+    const reportFailure = (
+      err: unknown,
+      source: string,
+      level: "error" | "critical",
+      eventType: "error" | "exception",
+      extraContext?: Record<string, unknown>,
+    ): void => {
+      const eventOptions = {
+        level,
+        eventType,
+        context: { source, ...extraContext },
+        ...(feature !== undefined ? { feature } : {}),
+      };
+      void this.captureException(err, eventOptions).catch((reportErr) => {
+        options.onError?.(reportErr);
+      });
+
+      if (sendDownHeartbeat && this.hasHeartbeatUrl) {
+        const msg =
+          err instanceof Error ? err.message || err.name : String(err);
+        void this.sendHeartbeat({
+          status: "down",
+          message: msg.slice(0, 1000),
+        }).catch((hbErr) => {
+          options.onError?.(hbErr);
+        });
+      }
+    };
+
+    const onUncaughtException = (error: Error): void => {
+      reportFailure(error, "uncaughtException", "critical", "exception");
+    };
+
+    const onUnhandledRejection = (reason: unknown): void => {
+      reportFailure(reason, "unhandledRejection", "error", "exception");
+    };
+
+    const hasProcess =
+      typeof process !== "undefined" &&
+      typeof process.on === "function" &&
+      typeof process.off === "function";
+
+    if (hasProcess && captureUncaught) {
+      process.on("uncaughtException", onUncaughtException);
+    }
+    if (hasProcess && captureRejections) {
+      process.on("unhandledRejection", onUnhandledRejection);
+    }
+
+    const originalConsoleError = console.error;
+    if (captureConsole) {
+      console.error = (...args: unknown[]): void => {
+        originalConsoleError.apply(console, args);
+        if (reportingConsoleError) {
+          return;
+        }
+        reportingConsoleError = true;
+        try {
+          const errorArg = args.find((arg) => arg instanceof Error);
+          const messageText = args
+            .map((arg) =>
+              arg instanceof Error ? arg.message : formatLogArg(arg),
+            )
+            .join(" ")
+            .trim();
+          const payload =
+            errorArg ?? new Error(messageText || "console.error");
+          reportFailure(
+            payload,
+            "console.error",
+            "error",
+            "error",
+            messageText ? { renderedMessage: messageText } : undefined,
+          );
+        } finally {
+          reportingConsoleError = false;
+        }
+      };
+    }
+
+    return {
+      uninstall: (): void => {
+        if (hasProcess && captureUncaught) {
+          process.off("uncaughtException", onUncaughtException);
+        }
+        if (hasProcess && captureRejections) {
+          process.off("unhandledRejection", onUnhandledRejection);
+        }
+        if (captureConsole) {
+          console.error = originalConsoleError;
+        }
+      },
+    };
+  }
+
+  startHeartbeat(options: HeartbeatLoopOptions = {}): HeartbeatLoopHandle {
+    if (!this.config.heartbeatUrl) {
+      throw new TypeError("heartbeatUrl is required to start heartbeats");
+    }
+
+    const intervalMs = options.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    if (!Number.isInteger(intervalMs) || intervalMs < MIN_HEARTBEAT_INTERVAL_MS) {
+      throw new RangeError(
+        `intervalMs must be an integer of at least ${MIN_HEARTBEAT_INTERVAL_MS}`,
+      );
+    }
+
+    let stopped = false;
+    let inFlight = false;
+
+    const trigger = async (): Promise<void> => {
+      if (stopped || inFlight) {
+        return;
+      }
+      inFlight = true;
+      try {
+        if (options.check) {
+          const started = Date.now();
+          try {
+            const healthy = await options.check();
+            const durationMs = Date.now() - started;
+            await this.sendHeartbeat({
+              status: healthy ? "up" : "down",
+              durationMs,
+              ...(healthy
+                ? options.message !== undefined
+                  ? { message: options.message }
+                  : {}
+                : { message: options.message ?? "Health check returned false" }),
+            });
+          } catch (checkError) {
+            const durationMs = Date.now() - started;
+            const message =
+              checkError instanceof Error
+                ? checkError.message || checkError.name
+                : String(checkError);
+            await this.sendHeartbeat({
+              status: "down",
+              durationMs,
+              message: message.slice(0, 1000),
+            });
+          }
+        } else {
+          await this.sendHeartbeat({
+            status: options.status ?? "up",
+            ...(options.message !== undefined
+              ? { message: options.message }
+              : {}),
+          });
+        }
+      } catch (err) {
+        options.onError?.(err);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const timer = setInterval(() => {
+      void trigger();
+    }, intervalMs);
+    if (options.unref !== false && typeof timer.unref === "function") {
+      timer.unref();
+    }
+
+    if (options.runImmediately !== false) {
+      void trigger();
+    }
+
+    return {
+      stop: (): void => {
+        if (!stopped) {
+          stopped = true;
+          clearInterval(timer);
+        }
+      },
+      trigger,
+    };
   }
 
   private serializeEvent(event: SDKEvent): SerializedSDKEvent {
@@ -255,6 +562,44 @@ export class UptimeTrackerClient {
   }
 }
 
+export function initUptimeTracker(
+  config?: SDKConfig,
+  options: InitUptimeTrackerOptions = {},
+): UptimeTrackerSession {
+  const client = config
+    ? new UptimeTrackerClient(config, options.fetchImpl)
+    : UptimeTrackerClient.fromEnv(options.env, options.fetchImpl);
+
+  const errorHandle =
+    options.globalErrorHandlers === false
+      ? null
+      : client.installGlobalErrorHandlers(options.globalErrorHandlers);
+
+  const heartbeatHandle =
+    options.heartbeat !== false && client.hasHeartbeatUrl
+      ? client.startHeartbeat(options.heartbeat)
+      : null;
+
+  return {
+    client,
+    stop: (): void => {
+      heartbeatHandle?.stop();
+      errorHandle?.uninstall();
+    },
+  };
+}
+
+function formatLogArg(value: unknown): string {
+  if (typeof value === "string") {
+    return value;
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 function isSDKEventResponseEnvelope(
   value: unknown,
   expectedResults: number,
@@ -269,6 +614,9 @@ function isSDKEventResponseEnvelope(
         isRecord(item) &&
         ["opened", "resolved", "none"].includes(String(item.action)) &&
         (typeof item.incident_id === "string" || item.incident_id === null) &&
+        (item.event_id === undefined ||
+          typeof item.event_id === "string" ||
+          item.event_id === null) &&
         typeof item.message === "string",
     )
   );

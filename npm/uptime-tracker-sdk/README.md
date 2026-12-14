@@ -1,8 +1,8 @@
 # UpTimeTracker SDK for Node.js
 
-Send application errors from Node.js and TypeScript services to the
-UpTimeTracker API. The SDK uses Node.js's built-in `fetch` and includes
-TypeScript declarations.
+Send application errors, logs, and heartbeats from Node.js and TypeScript
+services to the UpTimeTracker API. The SDK uses Node.js's built-in `fetch` and
+includes TypeScript declarations.
 
 ## Requirements
 
@@ -17,7 +17,35 @@ TypeScript declarations.
 npm install uptime-tracker-sdk
 ```
 
-## Quick start
+## Automatic setup (recommended)
+
+Setting `UPTIME_TRACKER_*` environment variables alone does not send errors or
+heartbeats—call `initUptimeTracker()` once when your server/worker starts:
+
+```js
+import { initUptimeTracker } from "uptime-tracker-sdk";
+
+// Reads UPTIME_TRACKER_API_KEY, UPTIME_TRACKER_PROJECT_ID, UPTIME_TRACKER_URL,
+// and optional UPTIME_TRACKER_HEARTBEAT_URL from process.env:
+const tracker = initUptimeTracker(undefined, {
+  globalErrorHandlers: {
+    captureConsoleErrors: true,
+    sendDownHeartbeatOnError: true,
+  },
+  heartbeat: {
+    intervalMs: 60_000, // sends an immediate + periodic heartbeat if heartbeatUrl is set
+  },
+});
+
+// Later on shutdown:
+// tracker.stop();
+```
+
+`initUptimeTracker()`:
+- Captures unhandled `uncaughtException` and `unhandledRejection` errors automatically (and `console.error` when `captureConsoleErrors: true`).
+- Starts a periodic heartbeat loop if `UPTIME_TRACKER_HEARTBEAT_URL` is configured (only for long-running Node.js servers/workers—for serverless functions like Vercel, call `sendHeartbeat()` at the end of a cron handler, or use an HTTP monitor instead).
+
+## Manual client usage
 
 Keep the API key in your server's environment or secret manager. Do not expose
 it in browser code or commit it to source control.
@@ -25,24 +53,7 @@ it in browser code or commit it to source control.
 ```js
 import { UptimeTrackerClient } from "uptime-tracker-sdk";
 
-const apiKey = process.env.UPTIME_TRACKER_API_KEY;
-const projectId = process.env.UPTIME_TRACKER_PROJECT_ID;
-const baseUrl = process.env.UPTIME_TRACKER_URL;
-
-if (!apiKey || !projectId || !baseUrl) {
-  throw new Error("UpTimeTracker configuration is missing");
-}
-
-const uptimeTracker = new UptimeTrackerClient({
-  apiKey,
-  projectId,
-  baseUrl, // API origin only, for example https://uptime.example.com
-  environment: process.env.NODE_ENV ?? "production",
-  ...(process.env.UPTIME_TRACKER_HEARTBEAT_URL
-    ? { heartbeatUrl: process.env.UPTIME_TRACKER_HEARTBEAT_URL }
-    : {}),
-  ...(process.env.APP_VERSION ? { appVersion: process.env.APP_VERSION } : {}),
-});
+const uptimeTracker = UptimeTrackerClient.fromEnv();
 
 try {
   await runApplicationTask();
@@ -54,7 +65,7 @@ try {
     });
     console.info("UpTimeTracker incident result:", result.action);
   } catch (reportingError) {
-    // Keep an SDK/network failure from hiding the original application error.
+    // Keep an SDK/network failure from hiding the original exception.
     console.error("Could not report the error to UpTimeTracker:", reportingError);
   }
 
@@ -62,39 +73,37 @@ try {
 }
 ```
 
-`captureException` accepts an `Error` or another thrown value. It sends the
-exception message, type, stack trace, feature, context, environment, and app
-version to the SDK events endpoint. The call is asynchronous; await it when you
-need to know whether the API accepted the report.
+You can also capture structured logs with `captureLog`:
+
+```js
+await uptimeTracker.captureLog("warning", "Slow upstream response", {
+  feature: "checkout",
+  context: { latencyMs: 2400 },
+});
+```
 
 ## Configuration
 
-| Option | Required | Description |
-| --- | --- | --- |
-| `apiKey` | Yes | API key with the `sdk:write` scope. |
-| `projectId` | Yes | UUID of the project that should receive incidents. |
-| `baseUrl` | Recommended | API origin, without `/v1`. Defaults to `http://localhost:8000`. |
-| `heartbeatUrl` | Only for heartbeat monitors | Full `heartbeat_url` returned when a Push/SDK monitor is created. |
-| `environment` | No | Environment label, such as `production` or `staging`. Defaults to `production`. |
-| `appVersion` | No | Version of the application sending events. |
+| Option | Env variable | Required | Description |
+| --- | --- | --- | --- |
+| `apiKey` | `UPTIME_TRACKER_API_KEY` | Yes | API key with the `sdk:write` scope. |
+| `projectId` | `UPTIME_TRACKER_PROJECT_ID` | Yes | UUID of the project that should receive logs and incidents. |
+| `baseUrl` | `UPTIME_TRACKER_URL` (or `UPTIME_TRACKER_BASE_URL`) | Recommended | API origin, without `/v1`. Defaults to `http://localhost:8000`. |
+| `heartbeatUrl` | `UPTIME_TRACKER_HEARTBEAT_URL` | Only for heartbeat monitors | Full `heartbeat_url` returned when a Push/SDK monitor is created. |
+| `environment` | `UPTIME_TRACKER_ENV` (or `NODE_ENV`) | No | Environment label, such as `production` or `staging`. Defaults to `production`. |
+| `appVersion` | `UPTIME_TRACKER_APP_VERSION` (or `APP_VERSION`) | No | Version of the application sending events. |
 
-Set `baseUrl` to your deployed API in production. The localhost default is
-intended for local development.
+## Monitor scheduled jobs & services with a heartbeat
 
-## Monitor scheduled jobs with a heartbeat
-
-A Push/SDK monitor checks that a scheduled job is running. It is separate from
-exception reporting: the SDK does not send heartbeats automatically, and the
-heartbeat URL is not the URL of the application being monitored.
+A Push/SDK monitor checks that a job or service is actively reporting. Adding
+`UPTIME_TRACKER_HEARTBEAT_URL` to your environment is not enough by itself:
+your code must send heartbeats to it.
 
 1. In UpTimeTracker, create a monitor with type **SDK** (or **Push/Heartbeat**).
-2. The create-monitor API response includes `data.heartbeat_url`, a complete
-   URL containing that monitor's secret token. Copy the full value.
-3. Store it as `UPTIME_TRACKER_HEARTBEAT_URL` in the server's environment or
-   secret manager. In Vercel, add it under **Project Settings → Environment
-   Variables** and redeploy. Do not add it to browser/client variables, commit
-   it, or print it in logs.
-4. Configure the SDK with that value and send one heartbeat after each job run:
+2. Copy `data.heartbeat_url` from the monitor response and store it in `UPTIME_TRACKER_HEARTBEAT_URL`.
+3. Either:
+   * For a **long-running service**, use `uptimeTracker.startHeartbeat({ intervalMs: 60_000, check: async () => isHealthy() })` (or `initUptimeTracker()`).
+   * For a **scheduled cron job / serverless cron**, call `await uptimeTracker.sendHeartbeat({ status: "up" })` on success and `status: "down"` on failure:
 
 ```js
 try {
@@ -114,13 +123,9 @@ try {
 await uptimeTracker.sendHeartbeat({ status: "up" });
 ```
 
-`sendHeartbeat()` defaults to `up`; it also accepts `status: "down"`, an
-optional `message`, and `durationMs`. Send heartbeats from the scheduled job
-itself—not on every website request. The monitor becomes down if the expected
-heartbeat does not arrive within its configured interval and grace period.
-The **Test** button cannot run a push monitor's job; a heartbeat request is the
-test. If you only need to check whether a website responds, use an HTTP monitor
-instead.
+The **Test** button in the dashboard cannot probe a push monitor from outside;
+sending a heartbeat request is the test. If you only need UpTimeTracker to
+actively check whether a public website/API responds, use an **HTTP/HTTPS** monitor instead.
 
 ## Send custom events
 
@@ -138,23 +143,15 @@ await uptimeTracker.sendEvent({
 ```
 
 Events support `eventType` values `error`, `exception`, `critical`, `resolved`,
-and `warning`; levels are `error`, `critical`, `warning`, and `info`. Timestamps
-can be supplied as a `Date` or an ISO-8601 string. The API accepts batches of
-up to 100 events.
+`warning`, and `log`; levels are `error`, `critical`, `warning`, and `info`.
+Timestamps can be supplied as a `Date` or an ISO-8601 string.
 
-## Incident behavior
+## Incident and log behavior
 
-The API opens a project-level incident for `error`, `exception`, or `critical`
-events with an `error` or `critical` level. A `resolved` event resolves the
-currently open SDK incident for that project. The methods return a result with
-an `action` (`opened`, `resolved`, or `none`), an `incidentId`, and a message.
-Repeated qualifying errors while an incident is open do not open additional
-incidents.
-
-**Current backend limitation:** the API uses the event message and feature to
-create the incident, but does not currently retain or display the submitted
-stack trace or context in incident details. This SDK is therefore for incident
-reporting, not a searchable, long-term application log store.
+- Every submitted SDK event (including `info`, `warning`, `error`, `critical`, stack traces, and `context`) is persisted and can be queried from `GET /v1/projects/{project_id}/logs` or `GET /v1/sdk/events`.
+- `error`, `exception`, and `critical` events with level `error` or `critical` also open a project-level incident (`monitor_id: null`).
+- Repeated errors while an incident is already open are still stored as logs linked to that incident, without creating duplicate incidents.
+- A `resolved` event resolves the currently open SDK incident for that project.
 
 ## Errors and privacy
 
@@ -165,16 +162,6 @@ do not mask the application error being reported.
 Error messages, stack traces, and context may contain sensitive data. Remove
 passwords, tokens, personal data, and request payloads before sending events.
 Use only server-side code to keep the API key private.
-
-## Troubleshooting
-
-- **401 / 403:** check that the key is active and includes the `sdk:write` scope.
-- **404:** check that the project exists and belongs to the API key's
-  organization.
-- **Connection error:** verify `baseUrl`, network access, and that the API is
-  running.
-- **No incident opened:** check that the event type is `error`, `exception`, or
-  `critical` and the level is `error` or `critical`.
 
 ## Development
 

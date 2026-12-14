@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from app.projects.schemas import (
     ProjectResponse,
     ProjectUpdate,
 )
+from app.sdk import service as sdk_service
+from app.sdk.schemas import SDKEventLogListEnvelope, SDKEventLogListMeta
 from app.util.database import get_db_session
 
 router = APIRouter(prefix="/v1/projects", tags=["projects"])
@@ -82,6 +85,47 @@ async def get_project(
         current=current,
     )
     return ProjectEnvelope(data=_project_response(project))
+
+
+@router.get("/{project_id}/logs", response_model=SDKEventLogListEnvelope)
+async def list_project_logs(
+    project_id: UUID,
+    current: ProjectsRead,
+    session: DatabaseSession,
+    incident_id: Annotated[
+        UUID | None, Query(description="Filter logs linked to an incident")
+    ] = None,
+    level: Annotated[
+        str | None, Query(description="Filter by level (info, warning, error, critical)")
+    ] = None,
+    event_type: Annotated[str | None, Query(description="Filter by event_type")] = None,
+    environment: Annotated[
+        str | None, Query(description="Filter by environment (e.g. production)")
+    ] = None,
+    since: Annotated[datetime | None, Query(description="Only events at or after this time")] = None,
+    until: Annotated[datetime | None, Query(description="Only events before this time")] = None,
+    cursor: Annotated[str | None, Query(description="Pagination cursor")] = None,
+    limit: Annotated[
+        int, Query(ge=1, le=sdk_service.MAX_LOG_LIMIT)
+    ] = sdk_service.DEFAULT_LOG_LIMIT,
+) -> SDKEventLogListEnvelope:
+    events, next_cursor = await sdk_service.list_sdk_events(
+        session,
+        current=current,
+        project_id=project_id,
+        incident_id=incident_id,
+        level=level,
+        event_type=event_type,
+        environment=environment,
+        since=since,
+        until=until,
+        cursor=cursor,
+        limit=limit,
+    )
+    return SDKEventLogListEnvelope(
+        data=events,
+        meta=SDKEventLogListMeta(next_cursor=next_cursor),
+    )
 
 
 @router.patch("/{project_id}", response_model=ProjectEnvelope)

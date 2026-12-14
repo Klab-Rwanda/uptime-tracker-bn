@@ -74,6 +74,7 @@ async def list_incidents(
     organization_id: UUID,
     status: str | None = None,
     monitor_id: UUID | None = None,
+    project_id: UUID | None = None,
     limit: int = 50,
 ) -> list[Incident]:
     """An organization's incidents, newest first.
@@ -87,6 +88,8 @@ async def list_incidents(
         stmt = stmt.where(Incident.status == IncidentStatus(status).value)
     if monitor_id is not None:
         stmt = stmt.where(Incident.monitor_id == monitor_id)
+    if project_id is not None:
+        stmt = stmt.where(Incident.project_id == project_id)
     stmt = stmt.order_by(Incident.started_at.desc(), Incident.id).limit(
         max(1, min(limit, MAX_LIST_LIMIT))
     )
