@@ -81,6 +81,7 @@ async def list_incidents(
         Query(alias="status", description="open, acknowledged, resolved, or active (open + acknowledged)"),
     ] = None,
     monitor_id: Annotated[UUID | None, Query(description="Only this monitor's incidents")] = None,
+    project_id: Annotated[UUID | None, Query(description="Only this project's SDK incidents")] = None,
     limit: Annotated[int, Query(ge=1, le=service.MAX_LIST_LIMIT)] = 50,
 ) -> IncidentListEnvelope:
     await require_member(session, organization_id, current)
@@ -89,6 +90,7 @@ async def list_incidents(
         organization_id=organization_id,
         status=status_filter,
         monitor_id=monitor_id,
+        project_id=project_id,
         limit=limit,
     )
     return IncidentListEnvelope(data=[_incident(i) for i in incidents])

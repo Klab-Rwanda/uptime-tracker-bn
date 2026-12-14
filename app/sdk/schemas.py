@@ -34,8 +34,40 @@ class SDKEventBatchRequest(BaseModel):
 class SDKEventResponse(BaseModel):
     action: Literal["opened", "resolved", "none"]
     incident_id: UUID | None = None
+    event_id: UUID | None = None
     message: str
 
 
 class SDKEventBatchEnvelope(BaseModel):
     data: list[SDKEventResponse]
+
+
+class SDKEventLogResponse(BaseModel):
+    id: UUID
+    organization_id: UUID
+    project_id: UUID
+    incident_id: UUID | None = None
+    environment: str
+    app_version: str | None = None
+    event_type: str
+    level: str
+    message: str
+    exception_type: str | None = None
+    stack_trace: str | None = None
+    feature: str | None = None
+    context: dict[str, Any] | None = None
+    timestamp: datetime
+    created_at: datetime
+
+
+class SDKEventLogListMeta(BaseModel):
+    next_cursor: str | None = None
+
+
+class SDKEventLogEnvelope(BaseModel):
+    data: SDKEventLogResponse
+
+
+class SDKEventLogListEnvelope(BaseModel):
+    data: list[SDKEventLogResponse]
+    meta: SDKEventLogListMeta
