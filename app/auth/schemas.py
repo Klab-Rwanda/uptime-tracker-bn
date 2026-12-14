@@ -6,8 +6,8 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 class RegisterRequest(BaseModel):
     email: EmailStr = Field(max_length=255)
-    password: str = Field(min_length=12, max_length=128)
-    full_name: str | None = Field(default=None, min_length=1, max_length=255)
+    password: str = Field(min_length=8, max_length=70)
+    full_name: str | None = Field(default=None, min_length=1, max_length=75)
 
     @field_validator("email")
     @classmethod
