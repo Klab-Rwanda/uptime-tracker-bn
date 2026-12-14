@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   UptimeTrackerClient,
   UptimeTrackerError,
+  initUptimeTracker,
 } from "../dist/index.js";
 
 test("sends event batches using the shared API payload", async () => {
@@ -176,4 +177,142 @@ test("rejects event batches larger than the server limit", async () => {
     client.sendEvents(Array.from({ length: 101 }, () => event)),
     RangeError,
   );
+});
+
+test("fromEnv builds a client from environment variables", async () => {
+  let requestUrl;
+  const client = UptimeTrackerClient.fromEnv(
+    {
+      UPTIME_TRACKER_API_KEY: "sk_live_env",
+      UPTIME_TRACKER_PROJECT_ID: "proj_123",
+      UPTIME_TRACKER_URL: "https://uptime.example.com/",
+      UPTIME_TRACKER_HEARTBEAT_URL: "https://uptime.example.com/v1/push/tok_123",
+      NODE_ENV: "production",
+      APP_VERSION: "1.4.0",
+    },
+    async (url) => {
+      requestUrl = url.toString();
+      return new Response(
+        JSON.stringify({
+          data: [{ action: "none", incident_id: null, message: "Event recorded" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  );
+
+  assert.equal(client.hasHeartbeatUrl, true);
+  await client.captureLog("warning", "cache miss", {
+    feature: "catalog",
+    context: { key: "sku-1" },
+  });
+  assert.equal(requestUrl, "https://uptime.example.com/v1/sdk/events");
+});
+
+test("installGlobalErrorHandlers captures console.error and cleans up on uninstall", async () => {
+  const sent = [];
+  const client = new UptimeTrackerClient(
+    {
+      apiKey: "sk_live_test",
+      projectId: "project-id",
+      heartbeatUrl: "https://api.example.com/v1/push/secret-token",
+    },
+    async (url, options) => {
+      sent.push({ url: url.toString(), options });
+      if (url.toString().includes("/v1/sdk/events")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ action: "opened", incident_id: "inc-1", message: "Opened" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 200 });
+    },
+  );
+
+  const originalConsoleError = console.error;
+  const suppressed = [];
+  console.error = (...args) => {
+    suppressed.push(args);
+  };
+
+  const handle = client.installGlobalErrorHandlers({
+    captureUncaughtExceptions: false,
+    captureUnhandledRejections: false,
+    captureConsoleErrors: true,
+    sendDownHeartbeatOnError: true,
+    feature: "worker",
+  });
+
+  try {
+    console.error("database connection lost", { code: "ECONNREFUSED" });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    handle.uninstall();
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(suppressed.length, 1);
+  assert.equal(sent.length, 2);
+  const eventPayload = JSON.parse(sent[0].options.body).events[0];
+  assert.equal(eventPayload.feature, "worker");
+  assert.match(eventPayload.message, /database connection lost/);
+  assert.equal(eventPayload.context.source, "console.error");
+  assert.match(sent[1].url, /status=down/);
+});
+
+test("startHeartbeat runs check callback and stops cleanly", async () => {
+  const heartbeats = [];
+  let healthy = true;
+
+  const session = initUptimeTracker(
+    {
+      apiKey: "sk_live_test",
+      projectId: "project-id",
+      heartbeatUrl: "https://api.example.com/v1/push/secret-token",
+    },
+    {
+      fetchImpl: async (url) => {
+        heartbeats.push(url.toString());
+        return new Response(null, { status: 200 });
+      },
+      globalErrorHandlers: false,
+      heartbeat: {
+        intervalMs: 60_000,
+        runImmediately: false,
+        check: async () => healthy,
+      },
+    },
+  );
+
+  try {
+    // Wait a tick and trigger manually via startHeartbeat on a second client
+    assert.equal(heartbeats.length, 0);
+  } finally {
+    session.stop();
+  }
+
+  const loop = session.client.startHeartbeat({
+    intervalMs: 60_000,
+    runImmediately: false,
+    check: async () => {
+      if (!healthy) {
+        throw new Error("db unreachable");
+      }
+      return true;
+    },
+  });
+  try {
+    await loop.trigger();
+    healthy = false;
+    await loop.trigger();
+  } finally {
+    loop.stop();
+  }
+
+  assert.equal(heartbeats.length, 2);
+  assert.match(heartbeats[0], /status=up/);
+  assert.match(heartbeats[1], /status=down/);
+  assert.match(heartbeats[1], /msg=db\+unreachable/);
 });
