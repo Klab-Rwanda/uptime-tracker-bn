@@ -1,6 +1,6 @@
 {
   "name": "uptime-tracker-sdk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "bin": {
     "uptime-tracker": "cli.js"
   },
