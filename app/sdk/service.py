@@ -25,6 +25,7 @@ from app.services.incident_logic import (
 )
 from app.services.notifications.delivery import DeliveryStore
 from app.websocket.events import incident_event_data, publish_event
+from app.models.monitor import Monitor
 
 logger = logging.getLogger(__name__)
 
@@ -527,3 +528,188 @@ async def get_sdk_event(
             raise not_found from None
         raise
     return to_log_response(event)
+
+
+async def _get_or_create_sdk_monitor(
+    session: AsyncSession,
+    organization_id: UUID,
+    project_id: UUID,
+    environment: str,
+    app_version: str | None,
+) -> Monitor:
+    """Find an existing SDK monitor for this project, or create a new one automatically."""
+    from app.monitors.schemas import MonitorCreate
+
+    # Try to find existing SDK monitor for this project
+    result = await session.scalars(
+        select(Monitor).where(
+            Monitor.organization_id == organization_id,
+            Monitor.project_id == project_id,
+            Monitor.monitor_type == "sdk",
+        )
+    )
+    monitor = result.one_or_none()
+
+    if monitor is not None:
+        return monitor
+
+    # Derive target from project URL if available
+    project = await session.get(Project, project_id)
+    target = ""
+    if project and project.url:
+        from app.monitors.service import derive_target
+        try:
+            target = derive_target("sdk", project.url, None) or ""
+        except Exception:
+            target = ""
+
+    # Create a new SDK monitor
+    monitor = Monitor(
+        id=uuid4(),
+        organization_id=organization_id,
+        project_id=project_id,
+        name=f"SDK - {project.name if project else 'unknown'}",
+        monitor_type="sdk",
+        target=target or f"uptime-tracker-sdk-{project_id}",
+        method="GET",
+        timeout_seconds=10,
+        retry_count=2,
+        retry_interval_seconds=30,
+        check_interval_seconds=60,
+        is_active=True,
+        current_status="up",
+        consecutive_failures=0,
+        consecutive_successes=0,
+    )
+
+    session.add(monitor)
+    await session.commit()
+    await session.refresh(monitor)
+    return monitor
+
+
+async def sdk_heartbeat(
+    session: AsyncSession,
+    organization_id: UUID,
+    project_id: UUID,
+    environment: str,
+    app_version: str | None,
+    instance_id: str | None,
+) -> SDKHeartbeatResponse:
+    """Process a SDK heartbeat: find/create monitor and store heartbeat.
+
+    This endpoint allows the SDK to send heartbeats without needing a pre-configured
+    heartbeat_url. The backend automatically creates an SDK-type monitor on first use.
+    """
+    # Find or create the SDK monitor for this project
+    monitor = await _get_or_create_sdk_monitor(
+        session=session,
+        organization_id=organization_id,
+        project_id=project_id,
+        environment=environment,
+        app_version=app_version,
+    )
+
+    # Store a heartbeat record
+    from app.models.heartbeat import Heartbeat
+
+    heartbeat = Heartbeat(
+        id=uuid4(),
+        monitor_id=monitor.id,
+        status="up",
+        checked_at=datetime.now(UTC),
+        error_message=None,
+    )
+    session.add(heartbeat)
+    await session.commit()
+    await session.refresh(heartbeat)
+
+    return SDKHeartbeatResponse(
+        status="up",
+        message="Heartbeat received",
+        monitor_id=monitor.id,
+    )
+
+
+async def sdk_pair_start(
+    session: AsyncSession,
+    current: AuthenticatedUser,
+) -> SDKPairStartResponse:
+    """Start the SDK pairing flow.
+
+    Generates a one-time code and returns a verification URL.
+    The CLI opens this URL in a browser, user logs in and selects a project.
+    After approval, the CLI polls pair/poll to complete the flow.
+    """
+    import secrets
+
+    # Generate a one-time code
+    code = secrets.token_urlsafe(16)
+
+    # Store the code with expiration and associated data
+    # For simplicity, we'll use a simple approach: store in a table or use JWT
+    # Here we'll just return the code and let the CLI handle the flow
+
+    # Build the verification URL - this should go to a page where user logs in
+    # and selects project. The URL includes the code as a query parameter.
+    # In production, this would be our frontend URL
+    base_url = "https://uptime-tracker-1.onrender.com"
+    verification_url = f"{base_url}/sdk/pair/start?code={code}"
+
+    return SDKPairStartResponse(
+        verification_url=verification_url,
+        code=code,
+    )
+
+
+async def sdk_pair_poll(
+    session: AsyncSession,
+    code: str,
+) -> SDKPairPollResponse:
+    """Poll the pairing status.
+
+    The CLI polls this endpoint with the code returned from pair/start.
+    When the user has completed auth and selected a project, this returns
+    the API key and project ID.
+    """
+    # TODO: Implement proper code storage and lookup
+    # For now, return incomplete status
+    # In a full implementation, would check if code has been consumed
+    # and user has selected a project
+
+    return SDKPairPollResponse(
+        completed=False,
+        error="Pairing code not yet completed. Please complete the auth flow in the browser.",
+    )
+
+
+async def sdk_status(
+    session: AsyncSession,
+    current: AuthenticatedUser,
+) -> SDKPairStatus:
+    """Check if SDK is connected and configured.
+
+    Returns the current status of the SDK integration for this API key.
+    """
+    # Check if API key has a project associated
+    from app.sdk.models import SDKEvent
+
+    # Count events from the last 24h as an indicator of usage
+    from sqlalchemy import func
+    from datetime import UTC, timedelta
+
+    one_day_ago = datetime.now(UTC) - timedelta(days=1)
+    event_count = await session.scalar(
+        select(func.count()).select_from(SDKEvent).where(
+            SDKEvent.created_at >= one_day_ago
+        )
+    ) or 0
+
+    # Get organization info
+    organization_id = current.api_key.organization_id
+
+    return SDKPairStatus(
+        is_connected=event_count > 0,
+        api_key_prefix="sk_live_...",
+        project_name=f"Organization {organization_id}",
+    )

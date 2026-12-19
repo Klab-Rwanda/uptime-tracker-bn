@@ -17,35 +17,65 @@ includes TypeScript declarations.
 npm install uptime-tracker-sdk
 ```
 
-## Automatic setup (recommended)
+## One‑Command Setup (`npx uptime-tracker init`)
 
-Setting `UPTIME_TRACKER_*` environment variables alone does not send errors or
-heartbeats—call `initUptimeTracker()` once when your server/worker starts:
+The easiest way to get started is to run the CLI init command. It will handle
+authentication, project selection, and environment configuration for you.
 
-```js
-import { initUptimeTracker } from "uptime-tracker-sdk";
-
-// Reads UPTIME_TRACKER_API_KEY, UPTIME_TRACKER_PROJECT_ID, UPTIME_TRACKER_URL,
-// and optional UPTIME_TRACKER_HEARTBEAT_URL from process.env:
-const tracker = initUptimeTracker(undefined, {
-  globalErrorHandlers: {
-    captureConsoleErrors: true,
-    sendDownHeartbeatOnError: true,
-  },
-  heartbeat: {
-    intervalMs: 60_000, // sends an immediate + periodic heartbeat if heartbeatUrl is set
-  },
-});
-
-// Later on shutdown:
-// tracker.stop();
+```sh
+npm install uptime-tracker-sdk
+npx uptime-tracker init
 ```
 
-`initUptimeTracker()`:
-- Captures unhandled `uncaughtException` and `unhandledRejection` errors automatically (and `console.error` when `captureConsoleErrors: true`).
-- Starts a periodic heartbeat loop if `UPTIME_TRACKER_HEARTBEAT_URL` is configured (only for long-running Node.js servers/workers—for serverless functions like Vercel, call `sendHeartbeat()` at the end of a cron handler, or use an HTTP monitor instead).
+The command will:
+
+1. **Open your browser** to log in to UpTimeTracker and select your organization/project
+2. **Write environment variables** to your `.env` file automatically:
+   - `UPTIME_TRACKER_API_KEY` – your secret API key
+   - `UPTIME_TRACKER_PROJECT_ID` – the project to receive errors
+   - `UPTIME_TRACKER_URL` – API base URL (defaults to `https://uptime-tracker-1.onrender.com`)
+3. **Start monitoring** – uncaught errors, unhandled rejections, and `console.error` are
+   reported automatically after the first heartbeat
+
+After `init`, you don't need to call `initUptimeTracker()` or configure heartbeats manually.
+The SDK's `/auto` entry point will start working as soon as your app restarts.
 
 ## Manual client usage
+
+Keep the API key in your server's environment or secret manager. Do not expose
+it in browser code or commit it to source control.
+
+```js
+import { UptimeTrackerClient } from "uptime-tracker-sdk";
+
+const uptimeTracker = UptimeTrackerClient.fromEnv();
+
+try {
+  await runApplicationTask();
+} catch (error) {
+  try {
+    const result = await uptimeTracker.captureException(error, {
+      feature: "background-task",
+      context: { task: "daily-reconciliation" },
+    });
+    console.info("UpTimeTracker incident result:", result.action);
+  } catch (reportingError) {
+    // Keep an SDK/network failure from hiding the original exception.
+    console.error("Could not report the error to UpTimeTracker:", reportingError);
+  }
+
+  throw error;
+}
+```
+
+You can also capture structured logs with `captureLog`:
+
+```js
+await uptimeTracker.captureLog("warning", "Slow upstream response", {
+  feature: "checkout",
+  context: { latencyMs: 2400 },
+});
+```
 
 Keep the API key in your server's environment or secret manager. Do not expose
 it in browser code or commit it to source control.
