@@ -1,6 +1,11 @@
 {
+  {
   "name": "uptime-tracker-sdk",
   "version": "0.3.0",
+  "bin": {
+    "uptime-tracker": "cli.js"
+  }
+}
   "description": "Node.js SDK for sending application errors to UpTimeTracker",
   "type": "module",
   "main": "./dist/index.js",
