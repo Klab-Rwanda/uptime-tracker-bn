@@ -19,6 +19,12 @@ from app.sdk.schemas import (
     SDKEventLogListEnvelope,
     SDKEventLogListMeta,
     SDKEventResponse,
+    SDKHeartbeatRequest,
+    SDKHeartbeatResponse,
+    SDKPairStartResponse,
+    SDKPairPollRequest,
+    SDKPairPollResponse,
+    SDKPairStatus,
 )
 from app.services.notifications.delivery import DeliveryStore
 from app.util.database import get_db_session
@@ -132,6 +138,133 @@ async def list_sdk_events(
         data=events,
         meta=SDKEventLogListMeta(next_cursor=next_cursor),
     )
+
+
+@router.post(
+    "/heartbeat",
+    response_model=SDKHeartbeatResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def sdk_heartbeat(
+    request: SDKHeartbeatRequest,
+    current: CurrentAuth,
+    session: DatabaseSession,
+) -> SDKHeartbeatResponse:
+    """Receive a SDK heartbeat.
+
+    This endpoint allows the SDK to send heartbeats without needing a pre-configured
+    heartbeat_url. The backend automatically creates an SDK-type monitor on first use.
+    The API key must have the `sdk:write` scope.
+    """
+    if current.api_key is None:
+        raise APIError(
+            401,
+            "unauthenticated",
+            "SDK events require an API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    require_scope(current, "sdk:write")
+
+    organization_id: UUID = current.api_key.organization_id
+
+    return await service.sdk_heartbeat(
+        session=session,
+        organization_id=organization_id,
+        project_id=request.project_id,
+        environment=request.environment,
+        app_version=request.app_version,
+        instance_id=request.instance_id,
+    )
+
+
+@router.post(
+    "/pair/start",
+    response_model=SDKPairStartResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def sdk_pair_start(
+    current: CurrentAuth,
+    session: DatabaseSession,
+) -> SDKPairStartResponse:
+    """Start the SDK pairing flow.
+
+    Generates a one-time code and returns a verification URL.
+    The CLI opens this URL in a browser, user logs in and selects a project.
+    After approval, the CLI polls pair/poll to complete the flow.
+
+    The API key must have the `sdk:write` scope.
+    """
+    if current.api_key is None:
+        raise APIError(
+            401,
+            "unauthenticated",
+            "SDK pairing requires an API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    require_scope(current, "sdk:write")
+
+    return await service.sdk_pair_start(
+        session=session,
+        current=current,
+    )
+
+
+@router.post(
+    "/pair/poll",
+    response_model=SDKPairPollResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def sdk_pair_poll(
+    request: SDKPairPollRequest,
+    session: DatabaseSession,
+) -> SDKPairPollResponse:
+    """Poll the SDK pairing status.
+
+    The CLI polls this endpoint with the code returned from pair/start.
+    When the user has completed auth and selected a project, this returns
+    the API key and project ID.
+
+    The code is a one-time-use token generated during the pair/start call.
+    """
+    # TODO: Implement proper code verification and completion tracking
+    # For now, always return not completed - the CLI should handle the browser flow
+    # and consider the pairing complete when the user successfully logs in and
+    # the .env values are written.
+
+    return await service.sdk_pair_poll(
+        session=session,
+        code=request.code,
+    )
+
+
+@router.get(
+    "/pair/status",
+    response_model=SDKPairStatus,
+    status_code=status.HTTP_200_OK,
+)
+async def sdk_pair_status(
+    current: CurrentAuth,
+    session: DatabaseSession,
+) -> SDKPairStatus:
+    """Check if SDK is connected and configured.
+
+    Returns the current status of the SDK integration for this API key.
+    Useful for CLIs and dashboards to show whether the init flow has been completed.
+    """
+    if current.api_key is None:
+        raise APIError(
+            401,
+            "unauthenticated",
+            "SDK status requires an API key",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    require_scope(current, "sdk:write")
+
+    return await service.sdk_status(
+        session=session,
+        current=current,
+    )
+
 
 
 @router.get("/events/{event_id}", response_model=SDKEventLogEnvelope)

@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
+from pydantic import HttpUrl
 
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
@@ -71,3 +72,41 @@ class SDKEventLogEnvelope(BaseModel):
 class SDKEventLogListEnvelope(BaseModel):
     data: list[SDKEventLogResponse]
     meta: SDKEventLogListMeta
+
+
+# --- New schemas for heartbeat and pairing ---
+
+
+class SDKHeartbeatRequest(BaseModel):
+    project_id: UUID
+    environment: str = Field(default="production", max_length=50)
+    app_version: str | None = Field(default=None, max_length=50)
+    instance_id: str | None = Field(default=None, max_length=128)
+
+
+class SDKHeartbeatResponse(BaseModel):
+    status: str
+    message: str | None = None
+    monitor_id: UUID | None = None
+
+
+class SDKPairStartResponse(BaseModel):
+    verification_url: HttpUrl
+    code: str
+
+
+class SDKPairPollRequest(BaseModel):
+    code: str
+
+
+class SDKPairPollResponse(BaseModel):
+    completed: bool
+    api_key: str | None = None
+    project_id: UUID | None = None
+    error: str | None = None
+
+
+class SDKPairStatus(BaseModel):
+    is_connected: bool
+    api_key_prefix: str | None = None
+    project_name: str | None = None
